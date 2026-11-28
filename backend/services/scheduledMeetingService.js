@@ -1,5 +1,6 @@
 import { db } from '../db/connection.js';
 import { firstRealName } from './contactName.js';
+import { MEETING_QUALITY_VALUES, meetingQuality } from './meetingQuality.js';
 import { resolveLeadForMeeting } from './meetingLeadLink.js';
 
 /**
@@ -11,6 +12,16 @@ import { resolveLeadForMeeting } from './meetingLeadLink.js';
  * —nadie lo registró— es el null y no vive acá.
  */
 export const ATTENDANCE_VALUES = new Set(['asistio', 'no_asistio']);
+
+/**
+ * Las columnas de la calidad de la reunión, juntas, porque se escriben y se
+ * borran siempre las tres a la vez: la banda, cuándo se registró y quién.
+ *
+ * Una calidad sin autor es un juicio que no se le puede preguntar a nadie, y
+ * una banda que queda con la fecha de la anterior miente sobre cuándo se
+ * decidió.
+ */
+const QUALITY_CLEARED = { meeting_quality: null, meeting_quality_at: null, meeting_quality_by: null };
 
 /**
  * ¿Este lead tiene una reunión viva en el panel?
@@ -354,6 +365,7 @@ export class ScheduledMeetingService {
       .leftJoin('users as asesor', 'asesor.id', 'scheduled_meetings.advisor_user_id')
       .leftJoin('users as autor', 'autor.id', 'scheduled_meetings.created_by')
       .leftJoin('users as asistencia', 'asistencia.id', 'scheduled_meetings.attendance_by')
+      .leftJoin('users as calidad', 'calidad.id', 'scheduled_meetings.meeting_quality_by')
       .select(
         'scheduled_meetings.*',
         'leads.full_name as lead_full_name',
@@ -366,7 +378,11 @@ export class ScheduledMeetingService {
         // Quién registró la asistencia: es un juicio de una persona sobre lo que
         // pasó en esa reunión, así que la agenda tiene que poder decir a quién
         // preguntarle (misma razón que created_by).
-        'asistencia.name as attendance_by_name'
+        'asistencia.name as attendance_by_name',
+        // Y quién calificó la reunión, que es otro juicio y casi siempre de
+        // otra persona: la asistencia la registra quien lleva la agenda y la
+        // calidad solo la puede decir quien estuvo en la reunión.
+        'calidad.name as meeting_quality_by_name'
       )
       .orderBy('scheduled_meetings.start_time', 'asc');
 
@@ -415,8 +431,82 @@ export class ScheduledMeetingService {
       attendance_at: vacio ? null : new Date(),
       // Sin autor cuando se borra la marca: lo que no está registrado no lo
       // registró nadie.
-      attendance_by: vacio ? null : (actor?.id || null)
+      attendance_by: vacio ? null : (actor?.id || null),
+      /*
+       * La calidad de la reunión se va con la asistencia en cuanto la reunión
+       * deja de estar marcada como asistida.
+       *
+       * La calidad es un atributo de una reunión que OCURRIÓ: calificar una a
+       * la que nadie fue es calificar algo que no pasó. Y las bandas se cuentan
+       * sobre las citas asistidas —su suma es "Citas asistidas" en la hoja por
+       * anuncio—, así que una banda colgando de una reunión sin asistencia
+       * registrada haría que esa suma no cuadre y el lector no sabría si falta
+       * un dato o sobra una reunión.
+       *
+       * Se borra acá y no se deja "huérfana" porque es el único momento en que
+       * se puede: nadie va a volver a mirar esa fila. La pantalla pregunta
+       * antes de desmarcar una reunión que tiene calidad puesta, así que no
+       * desaparece sin que quien la borra se entere.
+       */
+      ...(value === 'asistio' ? {} : QUALITY_CLEARED)
     });
+
+    return this.getById(id);
+  }
+
+  /**
+   * Registra la **calidad** de la reunión: alta, media o baja.
+   *
+   * Es la mitad de arriba de lo que mide `attendance`. Esa marca separó la
+   * cita agendada de la asistida; esta separa, entre las que ocurrieron, la
+   * reunión con alguien que tiene tema, fecha y presupuesto de la reunión con
+   * alguien que entró a preguntar. Sin ella, el anuncio que trae curiosos se
+   * lee tan bien como el que trae clientes, que es justo la comparación con la
+   * que se decide dónde poner el presupuesto.
+   *
+   * **Solo se puede calificar una reunión marcada como asistida** (409). No es
+   * una formalidad: una calidad sobre una reunión a la que nadie fue es un
+   * juicio sobre algo que no pasó, y los conteos del reporte cuentan las
+   * bandas sobre las citas asistidas — dejar entrar una banda por fuera de ese
+   * conjunto rompe la única propiedad que permite comprobar la fila (las tres
+   * bandas más "sin registrar" suman las citas asistidas). El orden natural es
+   * el que la pantalla ya ofrece: primero "Asistió", después la banda.
+   *
+   * Vaciarla es volver a "nadie la registró", que es un estado legítimo y es
+   * cómo se corrige un clic equivocado sin tener que afirmar otra banda.
+   *
+   * Lo marca una **persona** y nunca un automatismo: no hay ningún dato del
+   * que la calidad de una reunión se pueda derivar sin inventarla, y un campo
+   * derivado acabaría diciendo lo mismo en el 100% de las filas — que es de lo
+   * que hubo que rescatar a `leads.qualified`.
+   */
+  async setQuality(id, value, { actor = null } = {}) {
+    /*
+     * La banda se valida ANTES de ir a la base: un valor que no existe se
+     * rechaza sin gastar una consulta, y así la regla se puede probar sin
+     * levantar MySQL. Lo que sí necesita la fila es la comprobación de abajo,
+     * que mira la asistencia.
+     */
+    const vacio = value === null || value === undefined || value === '';
+    const banda = vacio ? null : meetingQuality(value);
+    if (!vacio && !banda) {
+      const error = new Error(`Calidad no válida: ${value}. Los valores son ${[...MEETING_QUALITY_VALUES].join(', ')}.`);
+      error.code = 'INVALID_MEETING_QUALITY';
+      throw error;
+    }
+
+    const meeting = await db('scheduled_meetings').where({ id }).first();
+    if (!meeting) return null;
+
+    if (banda && meeting.attendance !== 'asistio') {
+      const error = new Error('Primero hay que marcar que el contacto asistió: la calidad es de una reunión que ocurrió.');
+      error.code = 'QUALITY_WITHOUT_ATTENDANCE';
+      throw error;
+    }
+
+    await db('scheduled_meetings').where({ id }).update(banda
+      ? { meeting_quality: banda, meeting_quality_at: new Date(), meeting_quality_by: actor?.id || null }
+      : QUALITY_CLEARED);
 
     return this.getById(id);
   }
@@ -433,13 +523,24 @@ export class ScheduledMeetingService {
       // Quién la cargó sale también acá y no solo en `listRange()`: leer UNA
       // reunión y leerla dentro del mes no pueden devolver cosas distintas.
       .leftJoin('users as autor', 'autor.id', 'scheduled_meetings.created_by')
+      /*
+       * Y quién registró la asistencia y la calidad, por lo mismo: son las dos
+       * rutas que devuelven la reunión recién marcada, y la pantalla escribe la
+       * fila en memoria con lo que vuelve en vez de recargar el mes. Sin estos
+       * dos joins el nombre de quien acaba de marcar volvía `undefined` y la
+       * fila perdía el dato hasta la próxima recarga.
+       */
+      .leftJoin('users as asistencia', 'asistencia.id', 'scheduled_meetings.attendance_by')
+      .leftJoin('users as calidad', 'calidad.id', 'scheduled_meetings.meeting_quality_by')
       .select(
         'scheduled_meetings.*',
         'leads.full_name as lead_full_name',
         'leads.phone as lead_phone',
         'asesor.name as advisor_name',
         'asesor.email as advisor_email',
-        'autor.name as created_by_name'
+        'autor.name as created_by_name',
+        'asistencia.name as attendance_by_name',
+        'calidad.name as meeting_quality_by_name'
       )
       .where('scheduled_meetings.id', id));
   }

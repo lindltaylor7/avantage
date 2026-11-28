@@ -1471,11 +1471,63 @@ antes de tocar el arranque de producción.
   recargar volvería a pedir la disponibilidad del equipo, el pedido más caro de esa pantalla.
   `attendance` es texto y no booleano porque esto crece: «reprogramada en el acto» y «asistió
   tarde» son desenlaces que el equipo distingue al hablar.
+- **Y una cita asistida no es una cita buena** (`scheduled_meetings.meeting_quality` / `_at` /
+  `_by`, `backend/services/meetingQuality.js` con test, `setQuality()`,
+  `PATCH /api/meetings/:id/quality`, las píldoras «Calidad: Alta · Media · Baja» de la agenda).
+  Es la mitad de arriba de lo anterior: de las reuniones que SÍ ocurren, unas son con alguien que
+  tiene tema, fecha de sustentación y presupuesto y otras con alguien que entró a preguntar. Las
+  dos contaban como «cita asistida», así que el anuncio —o el video— que trae curiosos se leía tan
+  bien como el que trae clientes, que es justo la comparación con la que se decide dónde poner el
+  presupuesto.
+  **La calidad solo existe sobre una reunión marcada como asistida** (409
+  `QUALITY_WITHOUT_ATTENDANCE`), y desmarcar la asistencia **borra la banda**: calificar una
+  reunión a la que nadie fue es un juicio sobre algo que no pasó, y de esa regla depende la única
+  propiedad con la que la fila del reporte se puede comprobar sola — las tres bandas más «sin
+  calificar» suman **las citas asistidas** y no los leads, al revés que las bandas de viabilidad,
+  que son del lead. La pantalla aplica la misma regla (las píldoras salen solo con «Asistió»
+  puesto) y pregunta antes de borrar una banda, porque es un dato que alguien escribió y que no se
+  puede recuperar; el servidor es el que manda, misma pareja que `delivery_blocked` en Entregables.
+  **Tres bandas y un cuarto estado**, por la misma razón que `leads.qualified` y que la banda de
+  viabilidad: el vacío es «nadie la calificó» y no «salió mala» — una banda por defecto haría el
+  mismo daño con el signo cambiado, y de la diferencia depende si lo que hay que hacer es cortarle
+  el presupuesto al anuncio o pedirle al equipo que complete el registro. Por eso
+  `meetingQualityUnset` se publica **siempre** al lado de las tres, y el **costo por reunión de
+  calidad alta** (`costPerHighQualityMeeting`) se lee como un **techo**: divide el gasto entre las
+  altas conocidas, así que con la mitad sin calificar sale más caro de lo que es.
+  Lo marca una **persona** y nunca un automatismo: no hay ningún dato del que la calidad de una
+  reunión se pueda derivar sin inventarla, y un campo derivado terminaría diciendo lo mismo en el
+  100% de las filas — que es de lo que hubo que rescatar a `qualified`. El criterio de cada banda va
+  escrito en el `title` de su píldora (`QUALITY_BANDS` en `CalendarView.vue`), por lo mismo que el
+  criterio de calificación del lead está a la vista: dos personas calificando distinto vuelven la
+  marca tan inútil como un campo que dice «Sí» siempre. La banda va **siempre escrita** en la
+  píldora y en la hoja, nunca solo coloreada: el ámbar y el rojo son el mismo color con
+  deuteranopía.
+  El módulo va **aparte de `viabilityBand.js`** aunque tengan la misma forma: son dos preguntas
+  sobre dos cosas distintas (la viabilidad es del lead y la calcula el evaluador; la calidad es de
+  la reunión y la juzga quien estuvo en ella), su «sin registrar» no significa lo mismo y su
+  denominador tampoco. `meeting_quality` es texto y no un enum de MySQL porque esto crece igual que
+  `attendance`, y un enum obliga a un `ALTER TABLE` sobre una tabla en uso para agregar un valor.
+  **De dónde vienen las reuniones buenas** se publica en los tres granos del reporte de Campañas:
+  por campaña (`meetingQualityHigh/Mid/Low/Unset` en las métricas, visibles en la pantalla), por
+  **anuncio** (`#breakdownByAd()` y la hoja «Atribución anuncio → venta») y por **lead** en la hoja
+  «Ruta de leads». La pregunta por el **video** se contesta en esa última y no en la agregada por
+  anuncio, y es a propósito: una campaña Smart+ reporta el gasto al anuncio **padre** y rota varias
+  piezas debajo, así que la fila por anuncio mezcla todos sus videos — la hoja por lead publica «ID
+  del video» y «Video» al lado de la calidad, y la pieza que no se conoce sigue diciéndose
+  desconocida en vez de adivinarse por descarte (ver `smartPlusLevel.js`). El modal de
+  trazabilidad, que agrupa los leads por anuncio, lo muestra como una píldora por lead y como un
+  hito propio de la línea de tiempo («Asistió a la reunión · calidad alta»): agendar y presentarse
+  son dos hechos distintos, y de los dos juntos sale si el público del anuncio sirve.
+  Las columnas nuevas de las hojas van **al final** y la versión del esquema de «Ruta de leads»
+  **no sube**: es un campo que se agrega, no uno que cambia de significado, que es la regla que
+  gobierna `LEAD_TRAIL_SCHEMA_VERSION`.
 - **Los cinco desenlaces del funnel van separados** en el exportable de Campañas: «Citas
   agendadas», «Citas asistidas», «Leads en cotización», «Ventas cerradas» y «Leads cobrados»
   (`appointments`, `attended`, `quotation`, `won`, `collected` en `#breakdownByAd()`). Cerrada no
   es cobrada: «cobrado» es lo **verificado** en Finanzas, que es el hecho más difícil de discutir
-  del funnel. La hoja «Ruta de leads» lleva además «Cita asistida» con los mismos tres estados.
+  del funnel. La hoja «Ruta de leads» lleva además «Cita asistida» con los mismos tres estados, y
+  desde el 28/11/2026 «Calidad de la reunión» —que es el paso siguiente del mismo razonamiento, ver
+  arriba—.
   Tres de esas columnas —«Citas agendadas», «Citas asistidas» y «Leads cobrados»— estuvieron
   **declaradas y sin escribir** hasta el 12/11/2026: `adAttributionRow()` no copiaba el conteo que
   `#breakdownByAd()` ya calculaba, así que salían en blanco en todas las filas del libro que se

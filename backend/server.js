@@ -1254,6 +1254,59 @@ app.patch('/api/meetings/:id/attendance', requireAuth, requirePermission('calend
 
 
 /**
+ * La CALIDAD de la reunión: alta, media o baja.
+ *
+ * Es la mitad de arriba de la asistencia. Esa marca separó la cita agendada de
+ * la asistida, que era la fuga grande; esta separa, entre las que ocurrieron,
+ * la reunión con alguien que tiene tema, fecha de sustentación y presupuesto de
+ * la reunión con alguien que entró a preguntar. Contadas juntas, el anuncio que
+ * trae curiosos se lee tan bien como el que trae clientes.
+ *
+ * Ruta propia y no un campo del `PUT` de la reunión, por lo mismo que la
+ * asistencia y que la píldora de estado del Libro Diario: reenviar la reunión
+ * entera para cambiar una palabra reescribe de paso campos que nadie tocó y
+ * acá además dispararía la lógica de Google Calendar.
+ *
+ * Mismo criterio de quién puede marcarla que la asistencia: su asesor, quien la
+ * cargó o quien administra el área comercial. Es un juicio sobre esa reunión y
+ * solo lo puede dar quien estuvo en ella.
+ */
+app.patch('/api/meetings/:id/quality', requireAuth, requirePermission('calendar.view'), async (req, res) => {
+  try {
+    const meeting = await scheduledMeetingService.getById(req.params.id);
+    if (!meeting) return res.status(404).json({ error: 'Reunión no encontrada.' });
+
+    const manageAll = req.user.permissions?.includes('leads.manage_all');
+    const propia = meeting.advisor_user_id === req.user.id || meeting.created_by === req.user.id;
+    if (!manageAll && !propia) {
+      return res.status(403).json({ error: 'Esa reunión es de otra persona.' });
+    }
+
+    const actualizada = await scheduledMeetingService.setQuality(
+      req.params.id,
+      req.body?.quality ?? null,
+      { actor: req.user }
+    );
+    res.json(actualizada);
+  } catch (error) {
+    if (error.code === 'INVALID_MEETING_QUALITY') {
+      return res.status(422).json({ error: error.message, code: error.code });
+    }
+    /*
+     * 409 y no 422: el valor que llegó es válido, lo que no corresponde es el
+     * estado de la reunión —todavía no está marcada como asistida—. Es la misma
+     * distinción que hace el bloqueo de entrega de Entregables.
+     */
+    if (error.code === 'QUALITY_WITHOUT_ATTENDANCE') {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
+    console.error('❌ Error al registrar la calidad de la reunión:', error);
+    res.status(500).json({ error: 'Error al registrar la calidad de la reunión.', details: error.message });
+  }
+});
+
+
+/**
  * Notificaciones internas del panel (campana del navbar): reuniones que
  * Avan agendó, y casos de leads con reunión ya agendada que necesitan que
  * un asesor intervenga (reagendar, queja, consulta nueva).

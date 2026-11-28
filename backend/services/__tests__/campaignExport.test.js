@@ -62,7 +62,15 @@ const COLUMNAS_ATRIBUCION = [
    * promediadas.
    */
   'Descartados sin respuesta', 'Descartados tras contacto', 'Perdidos en ventas',
-  'Viabilidad alta', 'Viabilidad media', 'Viabilidad baja', 'Sin viabilidad registrada'
+  'Viabilidad alta', 'Viabilidad media', 'Viabilidad baja', 'Sin viabilidad registrada',
+  /*
+   * Agregadas el 28/11/2026, también al final: la CALIDAD de las reuniones que
+   * ocurrieron. "Citas asistidas" separó la cita agendada de la que de verdad
+   * pasó; esto separa, entre las que pasaron, la reunión con alguien que tiene
+   * tema, plazo y presupuesto de la reunión con alguien que entró a preguntar.
+   */
+  'Reuniones de calidad alta', 'Reuniones de calidad media', 'Reuniones de calidad baja',
+  'Sin calidad registrada', 'Costo por reunión de calidad alta (PEN)'
 ];
 
 function campaignFixture() {
@@ -96,7 +104,16 @@ function campaignFixture() {
           costPerAppointment: 70.84, costPerWon: 212.53, quotedValue: 9600, roas: 11.29,
           // Las tres mitades de `lost` (9) y las bandas de viabilidad.
           discardedNoResponse: 5, discardedAfterContact: 3, lostInSales: 1,
-          viabilityHigh: 6, viabilityMid: 13, viabilityLow: 3, viabilityUnset: 36
+          viabilityHigh: 6, viabilityMid: 13, viabilityLow: 3, viabilityUnset: 36,
+          /*
+           * De las 12 citas agendadas, 8 ocurrieron; y de esas 8, solo 4 fueron
+           * con alguien que tenía tema, plazo y presupuesto. Las cuatro bandas
+           * suman las ASISTIDAS y no los leads: la calidad es de una reunión
+           * que pasó.
+           */
+          attended: 8,
+          meetingQualityHigh: 4, meetingQualityMid: 2, meetingQualityLow: 1, meetingQualityUnset: 1,
+          costPerHighQualityMeeting: 212.53
         },
         metaAds: [
           {
@@ -150,6 +167,10 @@ function campaignFixture() {
             // permite comprobar el desglose en la misma fila.
             discardedNoResponse: 3, discardedAfterContact: 1, lostInSales: 0,
             viabilityHigh: 5, viabilityMid: 10, viabilityLow: 2, viabilityUnset: 24,
+            // De esas 7 reuniones que sí ocurrieron, 3 fueron con alguien que
+            // tenía tema, plazo y presupuesto y una no se calificó: las cuatro
+            // bandas suman 7, que es el total de asistidas de la fila.
+            meetingQualityHigh: 3, meetingQualityMid: 2, meetingQualityLow: 1, meetingQualityUnset: 1,
             paidRevenue: 9600, billedRevenue: 12000, quotedValue: 9600
           },
           {
@@ -476,6 +497,61 @@ test('las bandas de viabilidad se escriben y suman los leads del anuncio', async
 
   assert.equal(cell(2, 'Viabilidad alta'), 5);
   assert.equal(cell(2, 'Sin viabilidad registrada'), 24);
+});
+
+test('las bandas de calidad se escriben y suman las citas asistidas del anuncio', async () => {
+  const { workbook } = await buildAndReopen();
+  const sheet = workbook.getWorksheet('Atribución anuncio → venta');
+  const headers = headersOf(sheet);
+  const cell = (row, header) => sheet.getRow(row).getCell(headers.indexOf(header) + 1).value;
+
+  /*
+   * El denominador son las citas ASISTIDAS y no los leads, al revés que las
+   * bandas de viabilidad: la calidad es de una reunión que ocurrió. Esa es la
+   * propiedad con la que marketing comprueba la fila sin salir de ella.
+   *
+   * Y las cuatro tienen que estar ESCRITAS: tres columnas de esta hoja
+   * estuvieron declaradas y vacías hasta el 12/11/2026 —"Citas agendadas",
+   * "Citas asistidas" y "Leads cobrados"— porque `adAttributionRow()` no
+   * copiaba el conteo que ya se calculaba, y una columna vacía se lee como un
+   * cero.
+   */
+  const bandas = [
+    'Reuniones de calidad alta', 'Reuniones de calidad media',
+    'Reuniones de calidad baja', 'Sin calidad registrada'
+  ];
+  for (let row = 2; row <= sheet.rowCount; row += 1) {
+    for (const header of bandas) {
+      assert.equal(typeof cell(row, header), 'number',
+        `"${header}" quedó sin escribir en la fila ${row}`);
+    }
+    const suma = bandas.reduce((total, header) => total + cell(row, header), 0);
+    assert.equal(suma, cell(row, 'Citas asistidas'),
+      'las cuatro bandas deben sumar las citas asistidas de la fila ' + row);
+  }
+
+  assert.equal(cell(2, 'Reuniones de calidad alta'), 3);
+  assert.equal(cell(2, 'Sin calidad registrada'), 1);
+  // El gasto del anuncio entre sus reuniones altas CONOCIDAS: 560.40 / 3. Es un
+  // techo mientras quede una sin calificar, y por eso la columna de al lado la
+  // cuenta.
+  assert.equal(cell(2, 'Costo por reunión de calidad alta (PEN)'), 186.8);
+
+  // Sin reuniones de calidad alta la celda va vacía y no en cero: un 0 se
+  // leería como "cuesta nada".
+  assert.equal(cell(4, 'Reuniones de calidad alta'), 0);
+  assert.equal(cell(4, 'Costo por reunión de calidad alta (PEN)'), null);
+
+  // Y el mismo desglose en la hoja de campañas, donde también suma las
+  // asistidas.
+  const campañas = workbook.getWorksheet('Campañas');
+  const hc = headersOf(campañas);
+  const cc = (header) => campañas.getRow(2).getCell(hc.indexOf(header) + 1).value;
+  assert.equal(
+    cc('Reuniones de calidad alta') + cc('Reuniones de calidad media')
+      + cc('Reuniones de calidad baja') + cc('Sin calidad registrada'),
+    cc('Citas asistidas')
+  );
 });
 
 test('la hoja por anuncio dice la plataforma, y no la da por Meta', async () => {

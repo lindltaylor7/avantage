@@ -212,6 +212,39 @@
                   @click="setAttendance(meeting, 'no_asistio')"
                 >No asistió</button>
               </span>
+              <!--
+                La CALIDAD de la reunión, que es la mitad de arriba de la
+                asistencia: de las reuniones que sí ocurren, unas son con
+                alguien que tiene tema, fecha de sustentación y presupuesto y
+                otras con alguien que entró a preguntar. Contadas juntas, el
+                anuncio que trae curiosos se lee tan bien como el que trae
+                clientes.
+
+                Sale SOLO cuando la reunión está marcada como asistida: la
+                calidad es un atributo de una reunión que ocurrió, y los
+                conteos del reporte cuentan las bandas sobre las citas
+                asistidas (las tres más "sin registrar" suman "Citas
+                asistidas"). El servidor aplica la misma regla con un 409, así
+                que el botón que se ve y la regla que se aplica no pueden decir
+                cosas distintas — misma pareja que `delivery_blocked` en
+                Entregables.
+
+                Tres bandas y un cuarto estado: con ninguna marcada, nadie la
+                calificó, y eso es información. Volver a tocar la banda puesta
+                la borra.
+              -->
+              <span v-if="meeting.attendance === 'asistio'" class="calendar-meeting-quality">
+                <span class="calendar-meeting-quality-label">Calidad:</span>
+                <button
+                  v-for="banda in QUALITY_BANDS"
+                  :key="banda.value"
+                  type="button"
+                  class="pill pill-toggle"
+                  :class="meeting.meeting_quality === banda.value ? banda.pill : 'pill-neutral'"
+                  :title="qualityTitle(meeting, banda)"
+                  @click="setQuality(meeting, banda.value)"
+                >{{ banda.label }}</button>
+              </span>
             </div>
             <button
               type="button"
@@ -844,6 +877,60 @@ function attendanceTitle(meeting, valor) {
 }
 
 /**
+ * Las tres bandas de calidad de una reunión, en el orden en que se leen.
+ *
+ * El color es refuerzo y nunca el dato: la banda va SIEMPRE escrita en el
+ * botón, porque el ámbar y el rojo son el mismo color con deuteranopía y de
+ * esta marca cuelga qué anuncio se escala. Es la misma regla que los avisos de
+ * vencimiento de Finanzas.
+ *
+ * Qué significa cada una va en el `title`, por lo mismo que el criterio de
+ * calificación del lead está escrito y a la vista: de esta marca se saca una
+ * decisión de presupuesto, y dos personas calificando con criterios distintos
+ * la vuelven tan inútil como un campo que dice lo mismo en todas las filas.
+ */
+const QUALITY_BANDS = [
+  { value: 'alta', label: 'Alta', pill: 'pill-success', hint: 'tiene tema, plazo y presupuesto: hay venta que trabajar' },
+  { value: 'media', label: 'Media', pill: 'pill-warning', hint: 'interés real, pero le falta definir algo (plazo, presupuesto, decisión)' },
+  { value: 'baja', label: 'Baja', pill: 'pill-danger', hint: 'vino a preguntar: no hay nada que cotizar todavía' }
+];
+
+function qualityTitle(meeting, banda) {
+  if (meeting.meeting_quality === banda.value) return 'Quitar la banda (volver a "sin calificar")';
+  const quien = meeting.meeting_quality_by_name ? ` · la última la registró ${meeting.meeting_quality_by_name}` : '';
+  return `Calidad ${banda.label.toLowerCase()}: ${banda.hint}${quien}`;
+}
+
+/**
+ * Registra la banda de calidad de la reunión.
+ *
+ * Volver a tocar la banda puesta la borra, igual que la asistencia: es cómo se
+ * corrige un clic equivocado sin obligar a afirmar otra banda, que sería decir
+ * algo que no se sabe.
+ *
+ * Se escribe la fila en memoria y no se recarga el mes, por lo mismo que la
+ * asistencia: recargar devolvería al usuario al principio de la lista y
+ * volvería a pedir la disponibilidad del equipo, que es el pedido más caro de
+ * esta pantalla.
+ */
+async function setQuality(meeting, valor) {
+  const quality = meeting.meeting_quality === valor ? null : valor;
+  try {
+    const response = await apiFetch(`/api/meetings/${meeting.id}/quality`, {
+      method: 'PATCH',
+      body: JSON.stringify({ quality })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo registrar la calidad de la reunión.');
+    meeting.meeting_quality = data.meeting_quality;
+    meeting.meeting_quality_at = data.meeting_quality_at;
+    meeting.meeting_quality_by_name = data.meeting_quality_by_name;
+  } catch (error) {
+    errorMessage.value = error.message;
+  }
+}
+
+/**
  * Registra el desenlace de la reunión.
  *
  * Volver a tocar la marca puesta la borra: es cómo se corrige un clic
@@ -857,6 +944,19 @@ function attendanceTitle(meeting, valor) {
  */
 async function setAttendance(meeting, valor) {
   const attendance = meeting.attendance === valor ? null : valor;
+  /*
+   * Dejar de marcarla como asistida se lleva su calidad: la calidad es de una
+   * reunión que ocurrió, y los conteos del reporte cuentan las bandas sobre
+   * las citas asistidas (ver `setAttendance()` en el servicio, que es quien la
+   * borra). Se pregunta porque es un dato que alguien escribió y que no se
+   * puede recuperar, no por el movimiento en sí.
+   */
+  if (attendance !== 'asistio' && meeting.meeting_quality) {
+    const ok = window.confirm(
+      `Esta reunión está calificada como "${meeting.meeting_quality}". Al quitarle la asistencia se borra esa calificación. ¿Continuar?`
+    );
+    if (!ok) return;
+  }
   try {
     const response = await apiFetch(`/api/meetings/${meeting.id}/attendance`, {
       method: 'PATCH',
@@ -867,6 +967,11 @@ async function setAttendance(meeting, valor) {
     meeting.attendance = data.attendance;
     meeting.attendance_at = data.attendance_at;
     meeting.attendance_by_name = data.attendance_by_name;
+    // El servidor pudo haber borrado la calidad: la fila en memoria tiene que
+    // decir lo que quedó guardado, no lo que decía antes del clic.
+    meeting.meeting_quality = data.meeting_quality;
+    meeting.meeting_quality_at = data.meeting_quality_at;
+    meeting.meeting_quality_by_name = data.meeting_quality_by_name;
   } catch (error) {
     errorMessage.value = error.message;
   }
@@ -1204,6 +1309,12 @@ onBeforeUnmount(() => {
  * mezcladas con el teléfono y el asesor se leen como otra etiqueta más.
  */
 .calendar-meeting-attendance { display: flex; gap: 0.3rem; margin-top: 0.2rem; }
+/* La calidad va en su propio renglón y rotulada: sin el rótulo, tres
+   píldoras más debajo de "Asistió / No asistió" se leen como cuatro
+   opciones de lo mismo. `wrap` porque en la columna angosta del mes las
+   tres bandas más el rótulo no entran en una línea. */
+.calendar-meeting-quality { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin-top: 0.2rem; }
+.calendar-meeting-quality-label { font-size: 0.68rem; color: var(--text-muted); }
 
 /*
  * Cancelada en Google: se ve, pero se ve apagada. Sigue en el Calendario (y

@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { levelLabel } from './smartPlusLevel.js';
 import { LOSS_STAGE_LABELS } from './lossStage.js';
+import { MEETING_QUALITY_LABELS } from './meetingQuality.js';
 
 /**
  * Exporta el rendimiento de campañas a un libro de Excel (.xlsx) con una hoja
@@ -390,7 +391,34 @@ function adAttributionColumns(currency) {
     { header: 'Viabilidad alta', key: 'viabilityHigh', width: 16, fmt: INT_FMT },
     { header: 'Viabilidad media', key: 'viabilityMid', width: 17, fmt: INT_FMT },
     { header: 'Viabilidad baja', key: 'viabilityLow', width: 16, fmt: INT_FMT },
-    { header: 'Sin viabilidad registrada', key: 'viabilityUnset', width: 24, fmt: INT_FMT }
+    { header: 'Sin viabilidad registrada', key: 'viabilityUnset', width: 24, fmt: INT_FMT },
+    /*
+     * ── Columnas agregadas el 28/11/2026, al final y sin tocar las de arriba ──
+     *
+     * La CALIDAD de las reuniones que ocurrieron. "Citas asistidas" separó la
+     * cita agendada de la que de verdad pasó, que era la fuga grande; esto
+     * separa, entre las que pasaron, la reunión con alguien que tiene tema,
+     * plazo y presupuesto de la reunión con alguien que entró a preguntar.
+     * Contadas juntas, el anuncio (o el video) que trae curiosos se lee tan
+     * bien como el que trae clientes, y es la comparación con la que se decide
+     * qué se escala.
+     *
+     * Las cuatro suman "Citas asistidas" y NO "Leads generados", al revés que
+     * las bandas de viabilidad: la calidad es de una reunión que ocurrió, no
+     * del lead. "Sin calidad registrada" va publicado y no omitido, por lo
+     * mismo que "Sin viabilidad registrada": las tres bandas en cero pueden ser
+     * un anuncio que trae curiosos o reuniones que nadie calificó.
+     *
+     * Y el costo por reunión de calidad alta, que es el número con el que se
+     * compara un anuncio contra otro. Es un TECHO mientras queden reuniones sin
+     * calificar: se divide el gasto entre las altas conocidas, así que una fila
+     * con muchas sin registrar lo muestra más caro de lo que es.
+     */
+    { header: 'Reuniones de calidad alta', key: 'meetingQualityHigh', width: 25, fmt: INT_FMT },
+    { header: 'Reuniones de calidad media', key: 'meetingQualityMid', width: 26, fmt: INT_FMT },
+    { header: 'Reuniones de calidad baja', key: 'meetingQualityLow', width: 25, fmt: INT_FMT },
+    { header: 'Sin calidad registrada', key: 'meetingQualityUnset', width: 23, fmt: INT_FMT },
+    { header: `Costo por reunión de calidad alta (${currency})`, key: 'costPerHighQualityMeeting', width: 32, fmt: MONEY_FMT }
   ];
 }
 
@@ -496,6 +524,24 @@ function leadTrailColumns(currency) {
     // igual que "Calificado". Un "No" por defecto mostraría como ausencias
     // todas las reuniones viejas, que son casi todas.
     { header: 'Cita asistida', key: 'meetingAttendance', width: 14 },
+    /*
+     * La CALIDAD de esa reunión, con sus tres bandas y el cuarto estado
+     * escrito con todas las letras ("Sin calificar"), igual que "Calificado" y
+     * "Cita asistida": en una hoja que viaja a otra herramienta, la celda
+     * vacía es una invitación a que el importador la rellene con lo que le
+     * parezca — así 450 leads terminaron marcados como descalificados.
+     *
+     * Y "-" cuando la reunión no ocurrió: no hay nada que calificar, que es
+     * distinto de una reunión que ocurrió y nadie calificó. Es la misma
+     * convención de las demás columnas de la hoja.
+     *
+     * Va por lead, además de agregada en la hoja por anuncio, porque es lo que
+     * permite cruzarla contra el VIDEO: en Smart+ un mismo anuncio rota varias
+     * piezas, así que "qué video trae reuniones buenas" se contesta en esta
+     * hoja —que publica "ID del video" y "Video"— y no en la agregada por
+     * anuncio, donde un anuncio padre mezcla todas sus piezas.
+     */
+    { header: 'Calidad de la reunión', key: 'meetingQuality', width: 21 },
     // ── Dónde está hoy ──
     { header: 'Columna del funnel', key: 'funnelColumn', width: 24 },
     { header: 'Etapa comercial', key: 'commercialStage', width: 22 },
@@ -618,6 +664,25 @@ function adAttributionRow(campaign, ad, crm) {
     viabilityMid: crm?.viabilityMid || 0,
     viabilityLow: crm?.viabilityLow || 0,
     viabilityUnset: crm?.viabilityUnset || 0,
+    /*
+     * Las cuatro bandas de calidad de las reuniones que ocurrieron. Se COPIAN
+     * acá, que es el paso que se olvidó con "Citas agendadas" y las dejó en
+     * blanco en todas las filas del libro que se reporta: una columna
+     * declarada y sin escribir se lee como un cero.
+     */
+    meetingQualityHigh: crm?.meetingQualityHigh || 0,
+    meetingQualityMid: crm?.meetingQualityMid || 0,
+    meetingQualityLow: crm?.meetingQualityLow || 0,
+    meetingQualityUnset: crm?.meetingQualityUnset || 0,
+    /*
+     * El costo por reunión de calidad alta, con el gasto de ESTE anuncio. Es
+     * un techo mientras queden reuniones sin calificar, y por eso la columna
+     * de al lado las cuenta. Vacío y no cero cuando no hay gasto o no hay
+     * ninguna alta: un 0 se leería como "cuesta nada".
+     */
+    costPerHighQualityMeeting: spend > 0 && (crm?.meetingQualityHigh || 0) > 0
+      ? round2(spend / crm.meetingQualityHigh)
+      : null,
     won: crm?.won || 0,
     quoted: crm?.quoted || 0,
     quotedValue: crm?.quotedValue || 0,
@@ -760,7 +825,19 @@ function campaignColumns(currency) {
     { header: 'Viabilidad alta', key: 'viabilityHigh', width: 16, fmt: INT_FMT },
     { header: 'Viabilidad media', key: 'viabilityMid', width: 17, fmt: INT_FMT },
     { header: 'Viabilidad baja', key: 'viabilityLow', width: 16, fmt: INT_FMT },
-    { header: 'Sin viabilidad registrada', key: 'viabilityUnset', width: 24, fmt: INT_FMT }
+    { header: 'Sin viabilidad registrada', key: 'viabilityUnset', width: 24, fmt: INT_FMT },
+    /*
+     * ── Columnas agregadas el 28/11/2026, al final ──
+     * La calidad de las reuniones que ocurrieron, con la misma definición que
+     * en la hoja por anuncio: las cuatro suman "Citas asistidas" y no los
+     * leads, porque la calidad es de una reunión que pasó. Y el costo por
+     * reunión de calidad alta, que es un techo mientras queden sin calificar.
+     */
+    { header: 'Reuniones de calidad alta', key: 'meetingQualityHigh', width: 25, fmt: INT_FMT },
+    { header: 'Reuniones de calidad media', key: 'meetingQualityMid', width: 26, fmt: INT_FMT },
+    { header: 'Reuniones de calidad baja', key: 'meetingQualityLow', width: 25, fmt: INT_FMT },
+    { header: 'Sin calidad registrada', key: 'meetingQualityUnset', width: 23, fmt: INT_FMT },
+    { header: `Costo por reunión de calidad alta (${currency})`, key: 'costPerHighQualityMeeting', width: 32, fmt: MONEY_FMT }
   ];
 }
 
@@ -911,6 +988,16 @@ export class CampaignExportService {
         'Cuenta los contactos con informe de viabilidad de Avan: completó la sesión del bot o el lead tiene puntaje de viabilidad. Antes contaba además a cualquier lead que hubiera salido de la bandeja, así que venía SIEMPRE igual a "Leads" (397 de 397 en Meta) y no servía para comparar dos anuncios. La cifra ahora es mucho más chica y eso es el arreglo, no un fallo: las series anteriores a esta fecha no son comparables con las nuevas. El juicio del setter es otra cosa y va en "Calificados por el setter".'],
       ['Cita asistida',
         '"Sí" / "No" / "Sin registrar". Lo marca una persona y nunca un automatismo: Google Calendar no sabe quién entró a la sala. Un "No" por defecto mostraría como ausencias todas las reuniones viejas.'],
+      ['Calidad de la reunión',
+        'Alta / Media / Baja / "Sin calificar", y `-` cuando no hubo reunión asistida de la que hablar. Alta es que hay tema, plazo y presupuesto; media es interés real con algo por definir; baja es que vino a preguntar. La califica quien estuvo en la reunión: no se deriva de ningún dato, porque no hay ninguno del que se pueda derivar sin inventarlo.'],
+      ['Por qué existe, si ya está "Cita asistida"',
+        'Porque de las reuniones que sí ocurren, unas son con alguien que compra y otras con alguien que entró a preguntar, y contadas juntas el anuncio que trae curiosos se lee tan bien como el que trae clientes. Es el mismo arreglo que separó la cita agendada de la asistida, un paso más arriba.'],
+      ['Las cuatro bandas suman "Citas asistidas", no "Leads generados"',
+        'A diferencia de la viabilidad, que es del LEAD, la calidad es de una reunión que ocurrió. Por eso el denominador son las citas asistidas: así la fila se puede comprobar sumando lo que hay en ella.'],
+      ['"Costo por reunión de calidad alta" es un TECHO',
+        'Se divide el gasto entre las reuniones altas CONOCIDAS, así que una fila con muchas en "Sin calidad registrada" sale más cara de lo que es. Hay que leerlo junto a esa columna: si es grande, lo que falta es completar el registro, no bajar el presupuesto.'],
+      ['Qué VIDEO trae las reuniones buenas',
+        'Se contesta en la hoja "Ruta de leads", que publica "ID del video" y "Video" junto a la calidad de cada reunión. En la hoja por anuncio no: una campaña Smart+ reporta el gasto al anuncio padre y rota varias piezas debajo, así que esa fila mezcla todos sus videos — y la pieza de un lead puede no conocerse (ver "Leads con pieza desconocida"), que es un dato faltante y nunca se adivina por descarte.'],
       ['Cita sin reunión registrada',
         'El lead está en la etapa de cita y no hay una reunión con fecha y hora detrás, así que esa cita no se puede ir a buscar en ninguna agenda. Es lo que explica la diferencia entre las citas que cuenta la etapa y las que tienen fecha.'],
 
@@ -1073,6 +1160,17 @@ export class CampaignExportService {
         meetingAttendance: row.meetingAttendance === 'asistio' ? 'Sí'
           : row.meetingAttendance === 'no_asistio' ? 'No'
           : 'Sin registrar',
+        /*
+         * La calidad de esa reunión, con la misma regla y la misma pareja de
+         * convenciones del resto de la hoja: "Sin calificar" escrito con todas
+         * las letras cuando la reunión ocurrió y nadie la calificó, y `-`
+         * cuando no hay reunión asistida de la que hablar. Son dos cosas
+         * distintas y colapsarlas en una celda vacía es lo que el importador
+         * de marketing lee como la banda más baja.
+         */
+        meetingQuality: row.meetingAttendance === 'asistio'
+          ? (MEETING_QUALITY_LABELS[row.meetingQuality] || 'Sin calificar')
+          : '-',
         // Solo se afirma del lead que SÍ está en la etapa de cita: del resto
         // no hay nada que decir, y un "No" en todas las filas es ruido.
         appointmentWithoutMeeting: row.appointmentWithoutMeeting ? 'Sí' : '-',
@@ -1321,6 +1419,14 @@ export class CampaignExportService {
         viabilityMid: m.viabilityMid,
         viabilityLow: m.viabilityLow,
         viabilityUnset: m.viabilityUnset,
+        // La calidad de las reuniones que ocurrieron. Se copia acá, que es el
+        // paso que se olvidó con "Personas nuevas (CRM)" y la dejó en blanco
+        // en todas las filas: una columna declarada y sin escribir es un cero.
+        meetingQualityHigh: m.meetingQualityHigh,
+        meetingQualityMid: m.meetingQualityMid,
+        meetingQualityLow: m.meetingQualityLow,
+        meetingQualityUnset: m.meetingQualityUnset,
+        costPerHighQualityMeeting: m.costPerHighQualityMeeting,
         qualificationRate: m.qualificationRate,
         conversationToAppointmentRate: m.conversationToAppointmentRate,
         attendanceRate: m.attendanceRate,

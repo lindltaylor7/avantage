@@ -178,6 +178,9 @@ function trailFixture() {
         firstResponseMinutes: 4.5, firstResponseBy: 'Lucía Ramos', firstResponseIsHuman: true,
         humanFirstResponseMinutes: 4.5,
         qualified: true, viability: 72, meetingAt: null, appointmentWithoutMeeting: false,
+        // La reunión ocurrió y nadie la calificó: es un dato que falta, no una
+        // reunión mala, y la hoja tiene que poder decir la diferencia.
+        meetingAttendance: 'asistio', meetingQuality: null,
         onlyGreeted: false, funnelColumn: 'Cotizado', commercialStage: 'Cotización / propuesta',
         closedAt: '2026-10-29T16:00:00.000Z', quotedValue: 3500, paidRevenue: 1500,
         // Cotizado y con cuotas asentadas, pero la venta no se ganó: todo lo
@@ -217,6 +220,9 @@ function trailFixture() {
         firstResponseMinutes: 2, firstResponseBy: null, firstResponseIsHuman: false,
         humanFirstResponseMinutes: null,
         qualified: false, viability: null, meetingAt: null, appointmentWithoutMeeting: false,
+        // Reunión calificada: es la banda con la que se compara un anuncio
+        // contra otro.
+        meetingAttendance: 'asistio', meetingQuality: 'alta',
         onlyGreeted: false, funnelColumn: 'Nuevo', commercialStage: 'En seguimiento',
         closedAt: null, quotedValue: null, paidRevenue: 0,
         wonRevenue: 0, pactedRevenue: 0, billedRevenue: 0
@@ -310,9 +316,33 @@ test('"Calificado" distingue el lead sin revisar del revisado y descartado', asy
 
 test('el tercer estado de la cita asistida también va escrito', async () => {
   const { cell } = await trailSheet();
-  // Ninguno de los tres leads de la muestra tiene desenlace registrado: la
-  // celda lo dice en vez de dejar que se lea como una ausencia.
-  assert.equal(cell(2, 'Cita asistida'), 'Sin registrar');
+  assert.equal(cell(2, 'Cita asistida'), 'Sí');
+  // De este lead nadie registró el desenlace: la celda lo dice en vez de dejar
+  // que se lea como una ausencia.
+  assert.equal(cell(3, 'Cita asistida'), 'Sin registrar');
+});
+
+test('la calidad de la reunión separa "no la calificaron" de "no hubo reunión"', async () => {
+  const { cell } = await trailSheet();
+
+  /*
+   * Son dos cosas distintas y colapsarlas en una celda vacía es lo que el
+   * importador de marketing lee como la banda más baja — el mismo error que
+   * dejó a los 450 leads del corte del 10/11/2026 marcados como
+   * descalificados.
+   *
+   * Y es la columna que contesta la pregunta por el VIDEO: va al lado de "ID
+   * del video" y "Video" en esta misma hoja, porque una campaña Smart+ rota
+   * varias piezas debajo del mismo anuncio y la hoja agregada por anuncio las
+   * mezcla.
+   */
+  assert.equal(cell(4, 'Calidad de la reunión'), 'Alta');
+  // La reunión ocurrió y nadie la calificó: hay que pedirle el registro al
+  // equipo.
+  assert.equal(cell(2, 'Calidad de la reunión'), 'Sin calificar');
+  // No hubo reunión asistida: no hay nada que calificar, que es la otra
+  // convención de la hoja.
+  assert.equal(cell(3, 'Calidad de la reunión'), '-');
 });
 
 test('la hoja separa el acuse de Avan de la atención humana', async () => {

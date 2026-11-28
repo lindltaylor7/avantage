@@ -494,6 +494,38 @@
                               <div class="metric"><span class="metric-label">Conversación → cita</span><span class="metric-value">{{ campaign.metrics.conversationToAppointmentRate }}%</span></div>
                               <div class="metric"><span class="metric-label">Asistencia a citas</span><span class="metric-value">{{ campaign.metrics.attendanceRate }}%</span></div>
                               <div class="metric"><span class="metric-label">Cita asistida → ganado</span><span class="metric-value">{{ campaign.metrics.attendedToWonRate }}%</span></div>
+                              <!--
+                                La calidad de las reuniones que OCURRIERON. Es la
+                                mitad de arriba de la asistencia: una reunión con
+                                alguien que tiene tema, plazo y presupuesto y una
+                                con alguien que entró a preguntar se contaban las
+                                dos como "cita asistida", así que el anuncio que
+                                trae curiosos se leía tan bien como el que trae
+                                clientes.
+
+                                Las cuatro van juntas y "sin calificar" también:
+                                las tres bandas en cero pueden ser un público malo
+                                o reuniones que nadie calificó, y a uno se le corta
+                                el presupuesto y al otro se le pide el registro.
+                              -->
+                              <div class="metric">
+                                <span class="metric-label">Reuniones de calidad alta</span>
+                                <span class="metric-value">{{ num(campaign.metrics.meetingQualityHigh) }}</span>
+                                <span class="metric-sub">
+                                  {{ num(campaign.metrics.meetingQualityMid) }} media ·
+                                  {{ num(campaign.metrics.meetingQualityLow) }} baja ·
+                                  {{ num(campaign.metrics.meetingQualityUnset) }} sin calificar
+                                </span>
+                              </div>
+                              <div class="metric">
+                                <span class="metric-label">Costo / reunión de calidad alta</span>
+                                <span class="metric-value">{{ campaign.metrics.costPerHighQualityMeeting != null ? money(campaign.metrics.costPerHighQualityMeeting) : '—' }}</span>
+                                <!-- Es un techo mientras queden reuniones sin calificar:
+                                     se divide el gasto entre las altas conocidas. -->
+                                <span v-if="campaign.metrics.meetingQualityUnset" class="metric-sub">
+                                  tope: {{ num(campaign.metrics.meetingQualityUnset) }} reunión(es) sin calificar
+                                </span>
+                              </div>
                               <div class="metric"><span class="metric-label">Viabilidad prom.</span><span class="metric-value">{{ campaign.metrics.avgViability != null ? campaign.metrics.avgViability + '%' : '—' }}</span></div>
                               <div class="metric"><span class="metric-label">1ª respuesta (mediana)</span><span class="metric-value">{{ responseLabel(campaign.metrics.medianFirstResponseMin) }}</span></div>
                               <div class="metric"><span class="metric-label">1ª respuesta (P90)</span><span class="metric-value">{{ responseLabel(campaign.metrics.p90FirstResponseMin) }}</span></div>
@@ -881,6 +913,18 @@
                     <span v-if="lead.topic" class="trace-lead-topic">{{ lead.topic }}</span>
                     <span class="pill" :class="stagePillClass(lead.currentStage)">{{ stageLabel(lead.currentStage) }}</span>
                     <span v-if="lead.viability != null" class="pill pill-neutral">Viab. {{ lead.viability }}%</span>
+                    <!--
+                      La calidad de la reunión, solo si ocurrió. El modal agrupa
+                      los leads por anuncio, así que es la marca que contesta de
+                      un vistazo qué anuncio trae reuniones que valen la pena.
+                      La banda va escrita y no solo coloreada: el ámbar y el rojo
+                      son el mismo color con deuteranopía.
+                    -->
+                    <span
+                      v-if="lead.meetingAttendance === 'asistio'"
+                      class="pill"
+                      :class="qualityPillClass(lead.meetingQuality)"
+                    >Reunión: {{ qualityLabel(lead.meetingQuality) }}</span>
                     <span v-if="lead.quotedValue" class="pill pill-neutral">{{ money(lead.quotedValue) }}</span>
                   </div>
                   <ol class="trace-timeline">
@@ -1878,6 +1922,23 @@ const STAGE_META = {
 };
 function stageLabel(s) { return STAGE_META[s]?.label || s; }
 function stagePillClass(s) { return STAGE_META[s]?.pill || 'pill-neutral'; }
+
+/*
+ * Cómo se nombra y se pinta la calidad de una reunión que ocurrió.
+ *
+ * "Sin calificar" es un estado y no un hueco: separa la reunión que nadie
+ * evaluó de la que se evaluó y salió mala, y de esa diferencia depende si lo
+ * que hay que hacer es cortarle el presupuesto al anuncio o pedirle al equipo
+ * que complete el registro. La banda va SIEMPRE escrita en la píldora, así que
+ * el color es refuerzo y nunca el dato.
+ */
+const MEETING_QUALITY_META = {
+  alta: { label: 'alta', pill: 'pill-success' },
+  media: { label: 'media', pill: 'pill-warning' },
+  baja: { label: 'baja', pill: 'pill-danger' }
+};
+function qualityLabel(q) { return MEETING_QUALITY_META[q]?.label || 'sin calificar'; }
+function qualityPillClass(q) { return MEETING_QUALITY_META[q]?.pill || 'pill-neutral'; }
 
 function stepDotClass(lead, step, idx) {
   if (!step.isFinal) return 'is-done';

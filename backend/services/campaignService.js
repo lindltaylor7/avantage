@@ -14,6 +14,7 @@ import {
 } from './salesFunnelStage.js';
 import { lossStage, tallyLossStages } from './lossStage.js';
 import { tallyViabilityBands, viabilityBand } from './viabilityBand.js';
+import { meetingQuality, tallyMeetingQuality } from './meetingQuality.js';
 import { percentile } from './reportPeriod.js';
 
 /**
@@ -645,10 +646,18 @@ export class CampaignService {
        */
       db('scheduled_meetings')
         .where((q) => q.whereIn('wa_id', waIds).orWhereIn('lead_id', formLeadIds))
-        // `attendance` y `cancelled_at`: una cita AGENDADA no es una cita
-        // ASISTIDA, y un anuncio que trae gente que agenda y no aparece se
-        // leía igual que uno que trae gente que se presenta.
-        .select('wa_id', 'lead_id', 'start_time', 'created_at', 'attendance', 'cancelled_at')
+        /*
+         * `attendance` y `cancelled_at`: una cita AGENDADA no es una cita
+         * ASISTIDA, y un anuncio que trae gente que agenda y no aparece se
+         * leía igual que uno que trae gente que se presenta.
+         *
+         * Y `meeting_quality`, que es la mitad de arriba de lo mismo: de las
+         * reuniones que sí ocurren, unas son con alguien que tiene tema, plazo
+         * y presupuesto y otras con alguien que entró a preguntar. Contadas
+         * juntas, el anuncio que trae curiosos se lee tan bien como el que
+         * trae clientes.
+         */
+        .select('wa_id', 'lead_id', 'start_time', 'created_at', 'attendance', 'meeting_quality', 'cancelled_at')
     ]);
 
     // Qué status significan "venta ganada" HOY, según el tablero del equipo.
@@ -918,6 +927,19 @@ export class CampaignService {
          * como ausencias todas las reuniones viejas, que son casi todas.
          */
         meetingAttendance: meeting?.attendance || null,
+        /*
+         * La BANDA de calidad de la reunión, normalizada. `null` es "nadie la
+         * calificó" y no una cuarta banda: una "baja" por defecto acusaría al
+         * anuncio de traer gente mala cuando lo que pasa es que la reunión no
+         * se evaluó — el mismo error con el signo cambiado que cuando
+         * `leads.qualified` se derivaba de la etapa.
+         *
+         * Solo puede venir de una reunión marcada como asistida: el servicio
+         * se niega a calificar lo que no ocurrió y borra la banda si la
+         * asistencia se desmarca, y de eso depende que las tres bandas más
+         * "sin registrar" sumen exactamente las citas asistidas.
+         */
+        meetingQuality: meetingQuality(meeting?.meeting_quality),
         meetingCancelled: !!meeting?.cancelled_at,
         /*
          * La etapa dice "cita agendada" y no hay ninguna reunión con fecha y
@@ -1172,6 +1194,20 @@ export class CampaignService {
         // Agendada y asistida son dos columnas y no una: de la segunda cuelga
         // si el público del anuncio de verdad se presenta.
         meetingAttendance: c.meetingAttendance,
+        /*
+         * Y la CALIDAD de esa reunión, que es la mitad de arriba: de las que
+         * ocurren, unas son con alguien que tiene tema, plazo y presupuesto y
+         * otras con alguien que entró a preguntar.
+         *
+         * Viaja por lead y no solo agregada por anuncio, igual que la banda de
+         * viabilidad: el número de la hoja por anuncio y los leads que lo
+         * forman tienen que poder ser los mismos, que es como marketing
+         * comprueba una fila — y es también lo que hace que la pregunta se
+         * pueda cruzar contra el VIDEO, que esta hoja publica por lead
+         * (`videoId` / `videoName`) porque en Smart+ un mismo anuncio rota
+         * varias piezas y la del lead no siempre se conoce.
+         */
+        meetingQuality: c.meetingQuality,
         // La etapa dice "cita agendada" y no hay reunión con fecha y hora:
         // esa cita no se puede ir a buscar en ninguna agenda.
         appointmentWithoutMeeting: c.appointmentWithoutMeeting,
@@ -1320,6 +1356,23 @@ export class CampaignService {
      */
     const lossStages = tallyLossStages(contacts.map((c) => c.lossStage));
     const viabilityBands = tallyViabilityBands(contacts.map((c) => c.viabilityBand));
+    /*
+     * La calidad de las reuniones que OCURRIERON, que es la pregunta que no se
+     * podía contestar por anuncio: una cita asistida con alguien que tiene
+     * tema, plazo y presupuesto y una con alguien que entró a preguntar se
+     * contaban las dos como "cita asistida".
+     *
+     * El denominador son las citas ASISTIDAS y no los contactos, al revés que
+     * las bandas de viabilidad: la calidad es un atributo de una reunión que
+     * pasó, y metiendo a todos los contactos en la cuenta, `sinRegistrar`
+     * sumaría dos cosas que se arreglan al revés —"la reunión ocurrió y nadie
+     * la calificó", que se le pide al equipo, y "este lead no tuvo reunión",
+     * que no es un dato que falte—. Por eso las cuatro suman `attended`, que
+     * es la propiedad con la que la fila se puede comprobar sola.
+     */
+    const meetingQualityBands = tallyMeetingQuality(
+      contacts.filter((c) => c.meetingAttendance === 'asistio').map((c) => c.meetingQuality)
+    );
 
     const spend = campaign ? resolveSpend(campaign) : 0;
     const meta = campaign ? parseMetaInsights(campaign.meta_insights) : null;
@@ -1387,6 +1440,17 @@ export class CampaignService {
         viabilityMid: viabilityBands.media,
         viabilityLow: viabilityBands.baja,
         viabilityUnset: viabilityBands.sinRegistrar,
+        /*
+         * La calidad de las citas que de verdad ocurrieron. Las cuatro suman
+         * `attended`: `sinRegistrar` se publica y no se omite, porque las tres
+         * bandas en cero pueden ser un anuncio que trae curiosos o reuniones
+         * que nadie calificó, y a uno se le corta el presupuesto y al otro se
+         * le pide que complete el registro.
+         */
+        meetingQualityHigh: meetingQualityBands.alta,
+        meetingQualityMid: meetingQualityBands.media,
+        meetingQualityLow: meetingQualityBands.baja,
+        meetingQualityUnset: meetingQualityBands.sinRegistrar,
         noFirstResponse,
         appointmentsWithoutMeeting,
         attended,
@@ -1457,6 +1521,19 @@ export class CampaignService {
         // Lo que de verdad cuesta una reunión que ocurrió. El costo por cita
         // AGENDADA abarata a los anuncios cuyo público agenda y no aparece.
         costPerAttended: perStage(attended),
+        /*
+         * Y lo que cuesta una reunión que valió la pena, que es el paso
+         * siguiente del mismo razonamiento: el costo por cita asistida abarata
+         * al anuncio cuyo público se presenta a preguntar.
+         *
+         * Hay que leerlo junto a `meetingQualityUnset`: con la mitad de las
+         * reuniones sin calificar, este costo se calcula sobre las que SÍ se
+         * calificaron y por eso sale más alto de lo que es — es un techo, no
+         * una medición. Se publica igual porque es la cifra con la que se
+         * compara un anuncio contra otro, y las dos se publican juntas para
+         * que la brecha se pueda explicar en vez de discutir.
+         */
+        costPerHighQualityMeeting: perStage(meetingQualityBands.alta),
         costPerWon: perStage(won),
         // Métricas tal como las reporta el Administrador de anuncios (Meta).
         // `metaSpend` es el gasto real de Meta; `spend` puede venir del gasto
@@ -1507,6 +1584,11 @@ export class CampaignService {
           firstMessageAt: c.firstMessageAt,
           firstResponseMinutes: c.firstResponseMinutes,
           meetingAt: c.meetingAt,
+          // El desenlace de la cita y, si ocurrió, su calidad: el modal agrupa
+          // los leads POR ANUNCIO, así que son las dos marcas que contestan de
+          // un vistazo qué anuncio trae reuniones que valen la pena.
+          meetingAttendance: c.meetingAttendance,
+          meetingQuality: c.meetingQuality,
           quotedValue: c.quotedValue,
           ...this.#resolveContactAd(c, campaign, metaAds),
           timeline: this.#buildTimeline(c)
@@ -1597,6 +1679,23 @@ export class CampaignService {
           viabilityMid: 0,
           viabilityLow: 0,
           viabilityUnset: 0,
+          /*
+           * La calidad de las reuniones que OCURRIERON con los leads de este
+           * anuncio. Es la mitad de arriba de `attended`: una reunión con
+           * alguien que tiene tema, plazo y presupuesto y una con alguien que
+           * entró a preguntar se contaban las dos como una cita asistida, así
+           * que el anuncio que trae curiosos se leía tan bien como el que trae
+           * clientes — y es la comparación con la que se decide qué anuncio o
+           * qué video se escala.
+           *
+           * Las cuatro suman `attended` y no `leads`, al revés que las bandas
+           * de viabilidad: la calidad es de una reunión que pasó, no del lead.
+           * Eso es lo que deja comprobar la fila sumando lo que hay en ella.
+           */
+          meetingQualityHigh: 0,
+          meetingQualityMid: 0,
+          meetingQualityLow: 0,
+          meetingQualityUnset: 0,
           won: 0,
           /*
            * Leads de este anuncio a los que NADIE contestó. Es la otra mitad
@@ -1644,7 +1743,19 @@ export class CampaignService {
       if (c.responded) group.responded += 1;
       if (c.qualified) group.qualified += 1;
       if (c.hasAppointment) group.appointments += 1;
-      if (c.meetingAttendance === 'asistio') group.attended += 1;
+      if (c.meetingAttendance === 'asistio') {
+        group.attended += 1;
+        /*
+         * La banda se cuenta DENTRO de la asistencia, no al lado: así las
+         * cuatro suman `attended` sí o sí, y una banda que quedara colgando de
+         * una reunión sin asistencia registrada —no debería existir, el
+         * servicio la borra— no desbalancearía la fila.
+         */
+        if (c.meetingQuality === 'alta') group.meetingQualityHigh += 1;
+        else if (c.meetingQuality === 'media') group.meetingQualityMid += 1;
+        else if (c.meetingQuality === 'baja') group.meetingQualityLow += 1;
+        else group.meetingQualityUnset += 1;
+      }
       // "Cobrado" es dinero verificado, que es el hecho más difícil de
       // discutir del funnel. Un desconocido (contacto sin ficha) no cuenta.
       if ((c.paidRevenue || 0) > 0) group.collected += 1;
@@ -1705,6 +1816,22 @@ export class CampaignService {
     else if (c.qualified) steps.push({ stage: 'Calificado por Avan', at: null });
     if (c.meetingBookedAt) {
       steps.push({ stage: 'Cita agendada', at: c.meetingBookedAt, note: c.meetingAt ? `para ${new Date(c.meetingAt).toLocaleString('es-PE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}` : null });
+      /*
+       * El desenlace de la cita, que es un hito propio y no una nota de la
+       * anterior: agendar y presentarse son dos hechos distintos, y de los dos
+       * juntos sale si el público del anuncio sirve. La calidad va como nota
+       * del hito de asistencia, y cuando nadie la registró se dice —una
+       * reunión sin banda es un dato que falta, no una reunión mala—.
+       */
+      if (c.meetingAttendance === 'asistio') {
+        steps.push({
+          stage: 'Asistió a la reunión',
+          at: null,
+          note: c.meetingQuality ? `calidad ${c.meetingQuality}` : 'calidad sin registrar'
+        });
+      } else if (c.meetingAttendance === 'no_asistio') {
+        steps.push({ stage: 'No asistió a la reunión', at: null });
+      }
     }
     const finalLabel = {
       ganado: 'Ganado / matriculado',
