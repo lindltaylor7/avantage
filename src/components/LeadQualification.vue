@@ -88,13 +88,21 @@ async function choose(value) {
   error.value = '';
 
   try {
-    const { lead } = await apiFetch(`/api/leads/${props.lead.id}/qualified`, {
+    /*
+     * `apiFetch` devuelve la Response, no el JSON. Destructurar `{ lead }` de
+     * ella daba `undefined`, y el tablero —que hace `Object.assign` con lo que
+     * recibe— rompía el turno con un TypeError: la marca se guardaba en la base
+     * y la pantalla no se enteraba hasta recargar.
+     */
+    const response = await apiFetch(`/api/leads/${props.lead.id}/qualified`, {
       method: 'PATCH',
       body: JSON.stringify({ qualified: value })
     });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo guardar la calificación.');
     // El lead actualizado sube al tablero: la tarjeta y la ficha leen el mismo
     // objeto, así que refrescarlo acá dejaría las dos diciendo cosas distintas.
-    emit('qualified', lead);
+    emit('qualified', data.lead);
   } catch (e) {
     error.value = e.message || 'No se pudo guardar la calificación.';
   } finally {

@@ -1,17 +1,20 @@
 <template>
   <main class="container-fluid kanban-page-wrapper">
-    <!-- Header y Acciones Principales -->
-    <header class="kanban-header">
-      <div class="header-titles">
-        <h2 class="section-heading">
-          <span class="heading-icon">🎯</span> Setter Funnel — Triaje & Conversaciones
-        </h2>
-        <p class="section-subheading">
-          Gestiona el flujo de prospección y agendamiento. En la primera etapa visualiza a todos los leads con <strong>conversación abierta</strong> desde <strong>WhatsApp, Facebook o Instagram</strong>, califícalos y transfiérelos a citas o cierre.
-        </p>
-      </div>
-
-      <div class="header-actions">
+    <!--
+      Cabecera en UNA franja: nombre de la pantalla, sus cifras y las acciones.
+      Antes eran tres bloques apilados (título con párrafo, siete botones y
+      cinco tarjetas de métricas) que se llevaban unos 400 px antes de la
+      primera tarjeta — ver `FunnelPageBar.vue`. Es la misma cabecera del Funnel
+      de Ventas: son dos vistas del mismo trabajo y tienen que verse igual.
+    -->
+    <FunnelPageBar
+      class="page-bar"
+      icon="🎯"
+      title="Setter Funnel"
+      hint="Triaje y agendamiento: en la primera etapa están los leads con conversación abierta desde WhatsApp, Facebook o Instagram. Califícalos y transfiérelos a cita o cierre."
+      :stats="headerStats"
+    >
+      <template #actions>
         <!--
           Dos vistas sobre los MISMOS leads: el tablero por etapas (cómo va el
           funnel) y la tabla (la lista de a quién llamar, que en el tablero
@@ -41,9 +44,6 @@
         <button class="btn-action-primary" @click="openCreateLeadModal">
           <span class="btn-icon">👤</span> Nuevo Lead
         </button>
-        <button class="btn-action-secondary" @click="openCreateColumnModal()">
-          <span class="btn-icon">➕</span> Nueva Etapa
-        </button>
         <button
           v-if="hasPermission('leads.manage_all')"
           class="btn-action-secondary"
@@ -56,11 +56,20 @@
           <span :class="['btn-icon', { 'spin-animation': isLoading }]">🔄</span>
           {{ isLoading ? 'Cargando...' : 'Actualizar' }}
         </button>
-        <button class="btn-action-ghost" @click="confirmResetColumns" title="Restablecer etapas predeterminadas de Setter">
-          ⚙️ Restablecer
-        </button>
-      </div>
-    </header>
+
+        <!-- Lo que se usa una vez al mes, detrás del "⋯" y con su nombre
+             escrito: "Restablecer" reescribe el tablero entero. -->
+        <OverflowMenu label="Más acciones del tablero" v-slot="{ close }">
+          <button class="om-item" @click="close(); openCreateColumnModal()">
+            ➕ Nueva etapa
+          </button>
+          <span class="om-sep" aria-hidden="true"></span>
+          <button class="om-item" @click="close(); confirmResetColumns()">
+            ⚙️ Restablecer etapas
+          </button>
+        </OverflowMenu>
+      </template>
+    </FunnelPageBar>
 
     <!--
       Cuando el servidor filtró por responsable hay que decirlo: un tablero
@@ -75,45 +84,6 @@
       quien administra el área comercial.
     </p>
     <p v-if="meetingNotice" class="info-box scope-note">{{ meetingNotice }}</p>
-
-    <!-- Banner de Métricas del Setter Funnel -->
-    <section class="funnel-stats-grid">
-      <div class="stat-card">
-        <div class="stat-icon-wrapper blue">💬</div>
-        <div class="stat-info">
-          <span class="stat-label">Total Conversaciones</span>
-          <span class="stat-value">{{ totalConversationsCount }}</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon-wrapper green">💚</div>
-        <div class="stat-info">
-          <span class="stat-label">Leads WhatsApp</span>
-          <span class="stat-value">{{ whatsappCount }}</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon-wrapper purple">📸 / 📘</div>
-        <div class="stat-info">
-          <span class="stat-label">Meta (IG / FB)</span>
-          <span class="stat-value">{{ igFbCount }}</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon-wrapper amber">📅</div>
-        <div class="stat-info">
-          <span class="stat-label">Citas Agendadas</span>
-          <span class="stat-value">{{ scheduledAppointmentsCount }}</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon-wrapper cyan">🎯</div>
-        <div class="stat-info">
-          <span class="stat-label">Tasa Calificación</span>
-          <span class="stat-value">{{ qualificationRate }}%</span>
-        </div>
-      </div>
-    </section>
 
     <!--
       Barra de filtros. Va en DOS filas y con cada grupo rotulado porque antes
@@ -456,9 +426,20 @@
                 {{ getLeadFullName(lead) }}
               </h4>
               <!-- La fecha de registro comparte renglón con el celular: una
-                   línea más rompería el alto fijo de la tarjeta. -->
+                   línea más rompería el alto fijo de la tarjeta. En «No Califica
+                   / Sin Resp.» ese renglón dice POR QUÉ se descartó en vez del
+                   celular: de un lead descartado lo que se mira es el motivo, y
+                   cuando falta espacio lo que cede es el número (sigue en la
+                   ficha). Misma tarjeta y misma regla que en el Funnel de
+                   Ventas. -->
               <span class="card-lead-meta">
-                <span class="card-lead-phone">📱 {{ lead.phone || 'Sin celular' }}</span>
+                <LeadLossReason
+                  v-if="acceptsLossReason(lead.status)"
+                  :lead="lead"
+                  compact
+                  @updated="onLeadAssigned"
+                />
+                <span v-else class="card-lead-phone">📱 {{ lead.phone || 'Sin celular' }}</span>
                 <span class="card-lead-date" :title="`Registrado: ${formatDate(lead.created_at)}`">
                   🗓 {{ formatCardDate(lead.created_at) }}
                 </span>
@@ -677,6 +658,20 @@
                     {{ col.icon || '📌' }} {{ col.label }}
                   </option>
                 </select>
+                <!--
+                  El motivo va debajo del selector de etapa y no en una columna
+                  propia: solo existe en una de las etapas, y una columna que
+                  está vacía en el 90% de las filas gasta ancho que esta tabla
+                  no tiene. Es el mismo componente de la tarjeta, así que la
+                  lista y el tablero dicen lo mismo del mismo lead.
+                -->
+                <LeadLossReason
+                  v-if="acceptsLossReason(row.lead.status)"
+                  class="sf-loss"
+                  :lead="row.lead"
+                  compact
+                  @updated="onLeadAssigned"
+                />
               </td>
 
               <td data-label="Viabilidad">
@@ -1163,6 +1158,13 @@
               <span class="detail-label">✅ Calificado:</span>
               <LeadQualification :lead="selectedLead" @qualified="onLeadAssigned" />
             </div>
+            <!-- Por qué se descartó. Solo se dibuja sobre un lead perdido: lo
+                 decide el propio componente, con la misma regla que aplica el
+                 servidor (409). -->
+            <div v-if="acceptsLossReason(selectedLead.status)" class="detail-item">
+              <span class="detail-label">🚫 Se perdió por:</span>
+              <LeadLossReason :lead="selectedLead" @updated="onLeadAssigned" />
+            </div>
             <div class="detail-item">
               <span class="detail-label">🎓 Grado Académico:</span>
               <span class="detail-value">{{ selectedLead.academic_level || 'No especificado' }}</span>
@@ -1244,6 +1246,11 @@ import LeadNotes from '../components/LeadNotes.vue';
 import LeadConversation from '../components/LeadConversation.vue';
 import LeadAssignee from '../components/LeadAssignee.vue';
 import LeadQualification from '../components/LeadQualification.vue';
+import LeadLossReason from '../components/LeadLossReason.vue';
+import FunnelPageBar from '../components/FunnelPageBar.vue';
+import OverflowMenu from '../components/OverflowMenu.vue';
+// El catálogo de motivos y qué etapa los admite, el mismo para los dos tableros.
+import { acceptsLossReason } from '../lossReason.js';
 import { needsFirstResponse, waitingLabel } from '../leadFirstResponse.js';
 import BulkLeadTeamModal from '../components/BulkLeadTeamModal.vue';
 import MeetingModal from '../components/MeetingModal.vue';
@@ -1689,6 +1696,21 @@ const qualificationRate = computed(() => {
   ).length;
   return Math.round((qualified / leads.value.length) * 100);
 });
+
+/**
+ * Las cifras de la cabecera, en el orden en que se muestran.
+ *
+ * Son las mismas cinco que antes ocupaban cinco tarjetas con su icono en un
+ * cuadrado de color; lo que cambió es que ahora caben en una línea. Se arman
+ * acá y no en la plantilla para que la tira se lea de corrido.
+ */
+const headerStats = computed(() => [
+  { icon: '💬', label: 'conversaciones', value: totalConversationsCount.value },
+  { icon: '💚', label: 'WhatsApp', value: whatsappCount.value },
+  { icon: '📸', label: 'Meta (IG/FB)', value: igFbCount.value },
+  { icon: '📅', label: 'citas', value: scheduledAppointmentsCount.value, title: 'Leads en la etapa de cita agendada' },
+  { icon: '🎯', label: 'calificación', value: `${qualificationRate.value}%`, title: 'Leads que pasaron de la bandeja sin descartarse' }
+]);
 
 // Agrupación y Mapeo de Leads en Columnas del Setter Funnel
 /**
@@ -2756,48 +2778,10 @@ onMounted(() => {
   box-sizing: border-box;
 }
 
-/* Header */
-.kanban-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 1.5rem;
-  margin-bottom: 1rem;
-}
-
-.header-titles {
-  max-width: 760px;
-}
-
-.section-heading {
-  font-size: 1.3rem;
-  font-weight: 800;
-  color: var(--text-main);
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.4rem;
-  letter-spacing: -0.02em;
-}
-
-.heading-icon {
-  font-size: 1.45rem;
-}
-
-.section-subheading {
-  font-size: 0.83rem;
-  color: var(--text-muted);
-  line-height: 1.5;
-  margin: 0;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
+/* La separación con lo de abajo se pone acá y no dentro del componente: este
+   wrapper no es flex con `gap` (al revés que el del Funnel de Ventas), así que
+   la cabecera quedaría pegada a la barra de filtros. */
+.page-bar { margin-bottom: 0.85rem; }
 
 /* Botones */
 .btn-action-primary {
@@ -2876,69 +2860,6 @@ onMounted(() => {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-/* Banner de Métricas */
-.funnel-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.stat-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 16px;
-  padding: 0.8rem 1rem;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  backdrop-filter: blur(12px);
-  box-shadow: var(--shadow-sm);
-  transition: transform 0.2s ease, border-color 0.2s ease;
-}
-
-.stat-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--surface-4);
-}
-
-.stat-icon-wrapper {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.15rem;
-  flex-shrink: 0;
-}
-
-.stat-icon-wrapper.blue { background: rgba(111, 129, 37, 0.15); color: #56624A; }
-.stat-icon-wrapper.green { background: rgba(46, 125, 70, 0.15); color: #2F7D5A; }
-.stat-icon-wrapper.purple { background: rgba(111, 129, 37, 0.15); color: #6F8125; }
-.stat-icon-wrapper.amber { background: rgba(201, 146, 46, 0.15); color: #C9922E; }
-.stat-icon-wrapper.cyan { background: rgba(158, 186, 75, 0.15); color: #2C8C99; }
-
-.stat-info {
-  display: flex;
-  flex-direction: column;
-}
-
-.stat-label {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 600;
-}
-
-.stat-value {
-  font-size: 1.35rem;
-  font-weight: 800;
-  color: var(--text-main);
-  line-height: 1.2;
 }
 
 /* Toolbar
@@ -4398,6 +4319,8 @@ button.setter-btn {
 
 .sf-phone:hover { color: var(--primary); }
 
+.sf-loss { margin-top: 0.25rem; }
+
 .sf-stage-select {
   max-width: 13rem;
   padding: 0.3rem 0.45rem;
@@ -4436,8 +4359,6 @@ button.setter-btn {
 }
 
 @media (max-width: 760px) {
-  .kanban-header { flex-direction: column; gap: 0.75rem; }
-  .kanban-header .header-actions { width: 100%; flex-wrap: wrap; }
   /*
    * En el celular los grupos se apilan y cada riel ocupa el ancho: las
    * píldoras envuelven en vez de salirse de pantalla, así ningún canal queda
@@ -4450,7 +4371,6 @@ button.setter-btn {
   .filter-group .segmented-btn { flex: 1 1 auto; justify-content: center; }
   .filter-group .items-select { flex: 1; min-width: 0; }
   .board-nav-arrows { margin-left: 0; justify-content: space-between; }
-  .funnel-stats-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.5rem; }
 
   .kanban-viewport {
     scroll-snap-type: x mandatory;

@@ -990,10 +990,18 @@ export class CampaignService {
          * `lost` sigue siendo la suma de los tres cajones y por eso ninguna
          * cifra ya publicada se mueve; lo que se agrega es poder distinguir al
          * contacto que nunca llegó a ser oportunidad del cliente real que no
-         * compró. El motivo —"solo curioso", "pide gratis"— no existe como
-         * dato todavía y no se deriva de acá: ver `lossStage.js`.
+         * compró.
          */
         lossStage: lossStage({ status: lead?.status, responded }),
+        /*
+         * Y POR QUÉ se perdió, que es la otra mitad y desde el 30/11/2026 sí
+         * es un dato: lo marca una persona desde la tarjeta del tablero
+         * (`leads.loss_reason`, ver `lossReason.js`). No se deriva del paso ni
+         * el paso de él —el mismo motivo aparece en los dos tableros— y nulo
+         * significa "nadie lo registró", que es lo que la hoja escribe con
+         * todas las letras en vez de dejar la celda vacía.
+         */
+        lossReason: lead?.loss_reason || null,
         currentStage
       };
     });
@@ -1220,6 +1228,7 @@ export class CampaignService {
          */
         viabilityBand: c.viabilityBand,
         lossStage: c.lossStage,
+        lossReason: c.lossReason,
         meetingAt: c.meetingAt,
         /*
          * Meta cuenta como conversación iniciada cualquier clic que abre el

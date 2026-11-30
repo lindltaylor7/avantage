@@ -1,17 +1,18 @@
 <template>
   <main class="container-fluid kanban-page-wrapper">
-    <!-- Header y Acciones Principales -->
-    <header class="kanban-header">
-      <div class="header-titles">
-        <h2 class="section-heading">
-          <span class="heading-icon">📇</span> Funnel de Ventas — Kanban de Leads
-        </h2>
-        <p class="section-subheading">
-          Gestiona el flujo comercial de candidatos. Arrastra leads entre columnas, filtra por búsqueda, navega las páginas por etapa o crea columnas personalizadas.
-        </p>
-      </div>
-
-      <div class="header-actions">
+    <!--
+      Cabecera en UNA franja: nombre de la pantalla, sus cifras y las acciones.
+      Antes eran tres bloques apilados (título con párrafo, seis botones y
+      cuatro tarjetas de métricas) que se llevaban unos 400 px antes de la
+      primera tarjeta del tablero — ver `FunnelPageBar.vue`.
+    -->
+    <FunnelPageBar
+      icon="📇"
+      title="Funnel de Ventas"
+      hint="Arrastra leads entre columnas, filtra por búsqueda, navega las páginas por etapa o crea columnas personalizadas."
+      :stats="headerStats"
+    >
+      <template #actions>
         <button class="btn-action-primary" @click="openCreateColumnModal">
           <span class="btn-icon">➕</span> Nueva Columna
         </button>
@@ -27,17 +28,24 @@
           <span :class="['btn-icon', { 'spin-animation': isLoading }]">🔄</span>
           {{ isLoading ? 'Cargando...' : 'Actualizar' }}
         </button>
-        <button class="btn-action-secondary" @click="showDuplicatesModal = true" title="Ver las personas cargadas más de una vez (mismo celular o DNI)">
-          <span class="btn-icon">👯</span> Duplicados
-        </button>
-        <button class="btn-action-ghost" @click="showMetaRecModal = true" title="Comparar los leads de los formularios de Meta contra los que llegaron al CRM">
-          🧮 Conciliar Meta
-        </button>
-        <button class="btn-action-ghost" @click="confirmResetColumns" title="Restablecer columnas originales">
-          ⚙️ Restablecer
-        </button>
-      </div>
-    </header>
+
+        <!-- Lo que se usa una vez al mes, detrás del "⋯" y con su nombre
+             escrito: "Restablecer" reescribe el tablero entero y no puede
+             estar del mismo tamaño que "Nueva Columna". -->
+        <OverflowMenu label="Más acciones del funnel" v-slot="{ close }">
+          <button class="om-item" @click="close(); showDuplicatesModal = true">
+            👯 Duplicados
+          </button>
+          <button class="om-item" @click="close(); showMetaRecModal = true">
+            🧮 Conciliar Meta
+          </button>
+          <span class="om-sep" aria-hidden="true"></span>
+          <button class="om-item" @click="close(); confirmResetColumns()">
+            ⚙️ Restablecer columnas
+          </button>
+        </OverflowMenu>
+      </template>
+    </FunnelPageBar>
 
     <!--
       Cuando el servidor filtró por responsable hay que decirlo: un tablero
@@ -52,38 +60,6 @@
       Ventas los ves todos.
     </p>
     <p v-if="meetingNotice" class="info-box scope-note">{{ meetingNotice }}</p>
-
-    <!-- Banner de Métricas del Funnel -->
-    <section class="funnel-stats-grid">
-      <div class="stat-card">
-        <div class="stat-icon-wrapper blue">📊</div>
-        <div class="stat-info">
-          <span class="stat-label">Total Leads</span>
-          <span class="stat-value">{{ leads.length }}</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon-wrapper green">🌟</div>
-        <div class="stat-info">
-          <span class="stat-label">Alta Viabilidad</span>
-          <span class="stat-value">{{ highViabilityCount }}</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon-wrapper amber">🚀</div>
-        <div class="stat-info">
-          <span class="stat-label">Proyectos Ganados</span>
-          <span class="stat-value">{{ wonProjectsCount }}</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon-wrapper purple">📈</div>
-        <div class="stat-info">
-          <span class="stat-label">Promedio Viabilidad</span>
-          <span class="stat-value">{{ avgViabilityScore }}%</span>
-        </div>
-      </div>
-    </section>
 
     <!-- Barra de Filtros, Búsqueda y Control de Paginación -->
     <div class="kanban-toolbar">
@@ -293,7 +269,22 @@
                    lead, y con una copia por pantalla el mismo lead terminaría
                    diciendo dos fechas distintas. -->
               <span class="card-lead-meta">
-                <span class="card-lead-phone">📱 {{ lead.phone || 'Sin celular' }}</span>
+                <!--
+                  En la columna «Perdido» el renglón dice POR QUÉ se perdió en
+                  vez del celular. No es que el celular sobre: es que la tarjeta
+                  mide 52 px y una línea más rompe el alto fijo con el que
+                  entran diez por columna, y de un lead perdido lo que se mira
+                  es el motivo —a quién llamar ya se decidió—. El número sigue
+                  en la ficha, a un clic. Es la misma regla que ya ordenaba este
+                  renglón: cuando falta espacio, lo que cede es el celular.
+                -->
+                <LeadLossReason
+                  v-if="acceptsLossReason(lead.status)"
+                  :lead="lead"
+                  compact
+                  @updated="onLeadAssigned"
+                />
+                <span v-else class="card-lead-phone">📱 {{ lead.phone || 'Sin celular' }}</span>
                 <span class="card-lead-date" :title="`Registrado: ${formatLeadDate(lead.created_at)}`">
                   🗓 {{ formatCardDate(lead.created_at) }}
                 </span>
@@ -838,6 +829,15 @@
                 <span class="info-label">Calificado:</span>
                 <LeadQualification :lead="selectedLead" @qualified="onLeadAssigned" />
               </div>
+              <!--
+                El motivo de pérdida solo se dibuja si el lead está perdido: el
+                propio componente lo decide, con la misma regla que aplica el
+                servidor (409), para no ofrecer un botón que la ruta rechaza.
+              -->
+              <div v-if="acceptsLossReason(selectedLead.status)" class="info-item">
+                <span class="info-label">Se perdió por:</span>
+                <LeadLossReason :lead="selectedLead" @updated="onLeadAssigned" />
+              </div>
             </div>
 
             <div class="info-card-panel">
@@ -1317,6 +1317,12 @@ import LeadConversation from '../components/LeadConversation.vue';
 import MetaReconciliationModal from '../components/MetaReconciliationModal.vue';
 import LeadAssignee from '../components/LeadAssignee.vue';
 import LeadQualification from '../components/LeadQualification.vue';
+import LeadLossReason from '../components/LeadLossReason.vue';
+import FunnelPageBar from '../components/FunnelPageBar.vue';
+import OverflowMenu from '../components/OverflowMenu.vue';
+// Por qué se perdió un lead: el catálogo cerrado y la pregunta de qué etapa lo
+// admite, en un solo sitio para las dos pantallas (espejo del backend).
+import { acceptsLossReason } from '../lossReason.js';
 import { needsFirstResponse, waitingLabel } from '../leadFirstResponse.js';
 import BulkLeadTeamModal from '../components/BulkLeadTeamModal.vue';
 import DuplicateLeadsModal from '../components/DuplicateLeadsModal.vue';
@@ -1709,6 +1715,21 @@ const avgViabilityScore = computed(() => {
   const sum = scored.reduce((acc, curr) => acc + curr.overall_viability_score, 0);
   return Math.round(sum / scored.length);
 });
+
+/**
+ * Las cifras de la cabecera, en el orden en que se muestran.
+ *
+ * Son las mismas cuatro que antes ocupaban cuatro tarjetas con su icono en un
+ * cuadrado de color; lo que cambió es que ahora caben en una línea. Se arman
+ * acá y no en la plantilla para que la tira se lea de corrido y para que
+ * agregar o quitar una sea una línea.
+ */
+const headerStats = computed(() => [
+  { icon: '📊', label: 'leads', value: leads.value.length, title: 'Leads del tablero' },
+  { icon: '🌟', label: 'alta viabilidad', value: highViabilityCount.value },
+  { icon: '🚀', label: 'ganados', value: wonProjectsCount.value, title: 'Leads con proyecto abierto o en la etapa ganadora' },
+  { icon: '📈', label: 'viab. promedio', value: `${avgViabilityScore.value}%` }
+]);
 
 /**
  * Los filtros de la barra (texto y viabilidad) aplicados a UN lead.
@@ -3047,33 +3068,15 @@ onMounted(() => {
   padding: var(--page-py) var(--page-px) var(--page-pb);
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  /* La separación entre bloques baja con los bloques: con la cabecera en una
+     franja, 1,5 rem de aire entre tres cosas era casi una tarjeta de alto. */
+  gap: 0.85rem;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
 }
 
 /* Header */
-.kanban-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 1.25rem;
-}
-
-.heading-icon {
-  display: inline-block;
-  transform: translateY(-2px);
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
 /* Botones con estilo moderno */
 .btn-action-primary {
   background: linear-gradient(135deg, var(--primary), var(--primary-hover));
@@ -3160,65 +3163,6 @@ onMounted(() => {
 }
 
 /* Grid de Métricas */
-.funnel-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.75rem;
-}
-
-.stat-card {
-  background: var(--bg-card);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--border-color);
-  border-radius: 14px;
-  padding: 0.8rem 1rem;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  transition: transform 0.2s ease, border-color 0.2s ease;
-}
-
-.stat-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--surface-4);
-}
-
-.stat-icon-wrapper {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.15rem;
-}
-
-.stat-icon-wrapper.blue { background: rgba(111, 129, 37, 0.15); border: 1px solid rgba(111, 129, 37, 0.3); }
-.stat-icon-wrapper.green { background: rgba(46, 125, 70, 0.15); border: 1px solid rgba(46, 125, 70, 0.3); }
-.stat-icon-wrapper.amber { background: rgba(201, 146, 46, 0.15); border: 1px solid rgba(201, 146, 46, 0.3); }
-.stat-icon-wrapper.purple { background: rgba(111, 129, 37, 0.15); border: 1px solid rgba(111, 129, 37, 0.3); }
-
-.stat-info {
-  display: flex;
-  flex-direction: column;
-}
-
-.stat-label {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-family: var(--font-body);
-}
-
-.stat-value {
-  font-size: 1.35rem;
-  font-weight: 700;
-  color: var(--text-main);
-  font-family: var(--font-heading);
-}
-
-/* Toolbar de Filtros, Búsqueda y Paginación */
 .kanban-toolbar {
   display: flex;
   justify-content: space-between;
@@ -4800,10 +4744,7 @@ onMounted(() => {
  * ahí.
  */
 @media (max-width: 760px) {
-  .kanban-header { flex-direction: column; gap: 0.75rem; }
-  .kanban-header .header-actions { width: 100%; flex-wrap: wrap; }
   .kanban-toolbar { flex-direction: column; align-items: stretch; gap: 0.6rem; }
-  .funnel-stats-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.5rem; }
 
   .kanban-viewport {
     scroll-snap-type: x mandatory;

@@ -3340,6 +3340,33 @@ app.patch('/api/leads/:id/qualified', requireAuth, requireAnyPermission('leads.v
 });
 
 /**
+ * Por qué se perdió este lead: uno de los cuatro motivos del catálogo, o `null`
+ * para volver a "sin motivo".
+ *
+ * Mismo permiso que calificar —lo marca quien trabaja el lead, en cualquiera de
+ * los dos tableros— y el mismo `requireLeadVisible`: cada quien ve (y explica)
+ * sus leads. Va aparte del `PUT /api/leads/:id` del formulario por lo mismo que
+ * la calificación: ese pide la ficha entera y reenviarla para cambiar una
+ * palabra reescribe de paso campos que nadie tocó.
+ *
+ * 409 cuando el lead no está perdido: el motivo es de una pérdida que ocurrió,
+ * y es lo que impide que el desglose cuente motivos de leads que siguen en
+ * juego. La pantalla aplica la misma regla, pero el servidor es el que manda.
+ */
+app.patch('/api/leads/:id/loss-reason', requireAuth, requireAnyPermission('leads.view', 'setter.view'), requireLeadVisible, async (req, res) => {
+  try {
+    const lead = await leadService.setLossReason(req.params.id, req.body?.lossReason ?? null, { actor: req.user });
+    if (!lead) return res.status(404).json({ error: 'Lead no encontrado.' });
+    res.json({ lead });
+  } catch (error) {
+    if (error.code === 'LOSS_REASON_WITHOUT_LOSS') return res.status(409).json({ error: error.message });
+    if (error.code === 'INVALID_LOSS_REASON') return res.status(422).json({ error: error.message });
+    console.error('❌ Error al guardar el motivo de pérdida:', error);
+    res.status(500).json({ error: 'Error al guardar el motivo de pérdida.', details: error.message });
+  }
+});
+
+/**
  * Asignación masiva de responsable, setter y closer
  * (`{ leadIds, assigneeUserId?, setterUserId?, closerUserId? }`). Un campo que
  * no viene no se toca; null lo deja vacío. Mismo permiso que asignar de a uno.

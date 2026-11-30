@@ -140,6 +140,18 @@ antes de tocar el arranque de producción.
   esos tokens en su wrapper en vez de un padding propio. La escala compacta de títulos, botones,
   inputs y modales vive en la sección "DENSIDAD Y ESTILO DEL PANEL INTERNO" de `src/style.css`,
   acotada a `.admin-layout`: el evaluador público conserva la escala espaciosa de landing.
+- **La cabecera de los dos tableros de leads es una sola franja** (`FunnelPageBar.vue`, con las
+  acciones de todos los días en el slot y el resto detrás de un `OverflowMenu.vue`). Eran tres
+  bloques apilados —título con un párrafo de instrucciones, una fila de seis o siete botones todos
+  del mismo tamaño, y cuatro o cinco tarjetas de métricas con su icono en un cuadrado de color— que
+  se comían unos 400 px antes de la primera tarjeta: en un portátil había que bajar para ver el
+  tablero, y el tablero ES la pantalla. Lo que se quitó es ruido y no información: las cifras están
+  todas, en una línea, y el párrafo —que explicaba cómo se usa un Kanban— quedó en el `title` del
+  título. «Restablecer columnas» reescribe el tablero entero y no puede verse igual que «Nueva
+  Columna», así que vive en el «⋯» **con su nombre escrito**: detrás de un icono suelto no lo
+  encuentra quien no sabía que existía. Es un componente y no dos cabeceras porque los dos tableros
+  son el mismo trabajo visto desde dos puestos; copiada, la segunda se queda atrás en cuanto
+  alguien ajuste la primera.
 - El evaluador público de viabilidad de tesis (`/evaluador-tesis`, `HomeView` + `ThesisForm` +
   `ThesisChatbot` + `ViabilityReport`) es una funcionalidad separada del CRM interno: genera un
   lead vía IA (Ollama Cloud, con fallback local) y no requiere autenticación.
@@ -1154,6 +1166,46 @@ antes de tocar el arranque de producción.
   decisión de cortarle el presupuesto a un anuncio, y dos personas calificando con criterios
   distintos la vuelven tan inútil como cuando decía "Sí" siempre. Va aparte del `PUT /api/leads/:id`
   del formulario por lo mismo que la píldora de estado del Libro Diario. No toca el funnel.
+- **Por qué se perdió un lead es una etiqueta de cuatro valores** (`leads.loss_reason` / `_at` /
+  `_by`, `backend/services/lossReason.js` con su espejo `src/lossReason.js` y test que los compara;
+  `PATCH /api/leads/:id/loss-reason`, `LeadLossReason.vue` en la tarjeta y en la ficha de los dos
+  tableros). Es la mitad que `lossStage.js` dejó anunciada: ese módulo contesta DÓNDE se perdió —la
+  etapa «Perdido» de Ventas o «No Califica / Sin Resp.» del setter— y decía que el motivo «no existe
+  todavía en ninguna columna, así que no se puede derivar sin inventarlo». Las dos preguntas son
+  **independientes y se cuentan cruzadas**: el mismo motivo aparece en los dos tableros («precio
+  elevado» en el setter es alguien que preguntó cuánto cuesta y se fue; en ventas, una propuesta que
+  no cerró), así que ni el paso se deduce del motivo ni al revés.
+  Los cuatro son **catálogo cerrado** —precio elevado · clic por error · largo plazo · no interesado
+  ahora— y no texto libre: de esto cuelga poder contar por qué se pierden los leads de cada anuncio,
+  y con un campo libre el mismo motivo se escribe de cinco maneras («caro», «muy caro», «no le
+  alcanzaba») y no se puede sumar ninguna. Es la misma razón por la que la situación de tesis del
+  bot se reduce a `THESIS_SITUATIONS`. Está en el código y no en una tabla, al revés que las
+  columnas del funnel: aquellas las crea el equipo, y una lista de motivos que cada quien amplía
+  sobre la marcha vuelve a ser texto libre con otro nombre.
+  El **vacío es el quinto estado** —«nadie registró por qué»— y por eso la tarjeta lo escribe con
+  todas las letras («Sin motivo», en punteado): un valor por defecto haría que el motivo más común
+  fuera el que nadie eligió, que es el mismo daño con el signo cambiado que hacía `qualified`
+  cuando se derivaba de la etapa y decía «Sí» en 403 de 403. Lo marca una **persona** y nunca un
+  automatismo: el bot descarta leads y no sabe si el contacto se fue por el precio o por error.
+  **Solo existe sobre un lead perdido** (409 `LOSS_REASON_WITHOUT_LOSS`) y **se borra solo cuando el
+  lead deja de estarlo** (en `updateLeadStatus()`, el punto único por el que cambia la etapa): un
+  «precio elevado» colgado de un lead que volvió a conversación abierta es un juicio sobre algo que
+  ya no pasó, y descuadra la única propiedad con la que el desglose se comprueba —los cuatro
+  motivos más «sin motivo» suman los leads perdidos—. Es la misma pareja que `meeting_quality` y
+  `attendance`. Entre dos etapas de pérdida no se toca: de «No Califica» a «Perdido» el motivo
+  sigue siendo cierto.
+  En la **tarjeta** la píldora ocupa el sitio del celular en el renglón de la fecha, y no suma una
+  línea: la tarjeta mide 52 px de alto fijo (`--lead-card-h`) y una línea más deja de entrar diez
+  por columna. De un lead perdido lo que se mira es el motivo —a quién llamar ya se decidió— y el
+  número sigue en la ficha, que es la regla que ya ordenaba ese renglón: cuando falta espacio, lo
+  que cede es el celular. El menú se teletransporta al `body` por lo mismo que el del responsable.
+  Cada motivo tiene su tinte para poder barrer una columna de doscientas tarjetas, pero **la
+  palabra va siempre escrita**: el ámbar y el rosa son el mismo color con deuteranopía.
+  Viaja a la hoja «Ruta de leads» del exportable de Campañas como «Motivo de la pérdida», al lado
+  de «Desenlace de la pérdida», con la convención de siempre: el motivo, «Sin registrar» cuando el
+  lead se perdió y nadie lo anotó, y `-` cuando no se perdió. La columna va **al final** y
+  `LEAD_TRAIL_SCHEMA_VERSION` **no sube**: es un campo que se agrega, no uno que cambia de
+  significado.
 - **La etapa de cita avisa si le falta su reunión, pero no frena.** Un lead en `cita_agendada` sin
   una reunión no cancelada en `scheduled_meetings` es una cita sin fecha ni hora: el closer no la ve
   en su Calendario, el bot no manda el recordatorio y el embudo cuenta una cita que nadie puede ir a

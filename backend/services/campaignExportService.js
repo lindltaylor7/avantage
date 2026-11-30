@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { levelLabel } from './smartPlusLevel.js';
 import { LOSS_STAGE_LABELS } from './lossStage.js';
+import { lossReasonLabel } from './lossReason.js';
 import { MEETING_QUALITY_LABELS } from './meetingQuality.js';
 
 /**
@@ -554,6 +555,19 @@ function leadTrailColumns(currency) {
      * revisó y lo descartó. Ver `lossStage.js`.
      */
     { header: 'Desenlace de la pérdida', key: 'lossStage', width: 24 },
+    /*
+     * Y POR QUÉ se perdió. Es la otra mitad de la columna de arriba —aquella
+     * dice en qué PASO y esta por qué— y desde el 30/11/2026 sí es un dato: lo
+     * marca una persona desde la tarjeta del tablero, de un catálogo cerrado de
+     * cuatro motivos (`lossReason.js`). Cerrado a propósito: con texto libre, el
+     * mismo motivo se escribe de cinco maneras y no se puede sumar por anuncio,
+     * que es justo para lo que marketing lo pide.
+     *
+     * Tres estados, como el resto de la hoja: el motivo, "Sin registrar"
+     * escrito con todas las letras cuando el lead se perdió y nadie lo anotó, y
+     * `-` cuando el lead no se perdió y no hay nada que explicar.
+     */
+    { header: 'Motivo de la pérdida', key: 'lossReason', width: 22 },
     { header: 'Fecha de cierre', key: 'closedAt', width: 18, fmt: DATE_FMT },
     // ── Dinero ──
     /*
@@ -1001,6 +1015,14 @@ export class CampaignExportService {
       ['Cita sin reunión registrada',
         'El lead está en la etapa de cita y no hay una reunión con fecha y hora detrás, así que esa cita no se puede ir a buscar en ninguna agenda. Es lo que explica la diferencia entre las citas que cuenta la etapa y las que tienen fecha.'],
 
+      ['— Por qué se pierden —', ''],
+      ['"Desenlace de la pérdida" vs "Motivo de la pérdida"',
+        'Son dos preguntas. El desenlace dice en qué PASO se perdió (nunca llegó a ser oportunidad, o era un cliente real que no compró) y se deriva de la etapa; el motivo dice POR QUÉ y lo marca una persona desde la tarjeta del tablero. El mismo motivo aparece en los dos pasos: "precio elevado" en el setter es alguien que preguntó cuánto cuesta y se fue, y en ventas una propuesta que no cerró.'],
+      ['Los cuatro motivos',
+        'Precio elevado · Clic por error · Largo plazo · No interesado ahora. Es un catálogo cerrado a propósito: con texto libre el mismo motivo se escribe de cinco maneras y no se puede sumar por anuncio, que es justo para lo que se pide. "Clic por error" es la señal más dura sobre la segmentación de un anuncio; "Largo plazo" no es una pérdida del anuncio sino del momento.'],
+      ['"Sin registrar" en el motivo',
+        'El lead se perdió y nadie anotó por qué. No es un quinto motivo ni se reparte entre los otros cuatro: si es la mayoría, lo que falta es completar el registro, no concluir nada sobre el anuncio.'],
+
       ['— Primera respuesta —', ''],
       ['De dónde sale',
         'De la ficha del lead (primera respuesta registrada), que cubre tanto el mensaje de WhatsApp —lo mande Avan o una persona— como la primera nota, que es el único registro que deja una llamada. Antes se calculaba como el primer saliente de la conversación, y el lead de formulario que nunca escribió por WhatsApp salía siempre vacío.'],
@@ -1184,6 +1206,11 @@ export class CampaignExportService {
           ? row.viabilityBand.charAt(0).toUpperCase() + row.viabilityBand.slice(1)
           : 'Sin registrar',
         lossStage: row.lossStage ? LOSS_STAGE_LABELS[row.lossStage] || row.lossStage : '-',
+        // `-` solo si el lead NO se perdió: en uno perdido la celda vacía se
+        // leería como un motivo que no es ninguno de los cuatro.
+        lossReason: row.lossStage
+          ? (lossReasonLabel(row.lossReason) || 'Sin registrar')
+          : '-',
         /*
          * Quién contestó primero. Nulo con respuesta registrada no es "el
          * bot": es "no fue nadie del panel" —puede ser Avan o el eco de un

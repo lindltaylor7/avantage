@@ -16,6 +16,7 @@ import { TikTokConversionsService } from './tiktokConversionsService.js';
 import { ctwaAttribution, leadOrigin } from './leadOrigin.js';
 import { ATTRIBUTION_METHODS, confidenceFor, writesAttribution } from './attributionEvidence.js';
 import { activeMeetingForLead } from './scheduledMeetingService.js';
+import { acceptsLossReason, normalizeLossReason } from './lossReason.js';
 
 /**
  * Dígitos con los que se compara un teléfono.
@@ -54,6 +55,25 @@ export function phoneMatchKey(phone) {
 export function assignmentPatch(user) {
   if (!user) return { assigned_user_id: null, assigned_to: null };
   return { assigned_user_id: user.id, assigned_to: user.name };
+}
+
+/**
+ * Lo que se escribe en la ficha al poner (o borrar) el motivo de pérdida.
+ *
+ * Las tres columnas se mueven siempre juntas, por la misma razón que las de la
+ * calidad de una reunión: un motivo sin autor es un juicio que no se le puede
+ * preguntar a nadie, y uno que queda con la fecha del anterior miente sobre
+ * cuándo se decidió. Al borrarlo se vacían las tres —lo que no está registrado
+ * no lo registró nadie—.
+ *
+ * Es una función aparte porque la usan los DOS caminos que tocan el motivo: la
+ * marca desde la ficha y el borrado automático cuando el lead deja de estar
+ * perdido. Con una copia en cada uno, el día que se agregue una cuarta columna
+ * uno de los dos la dejaría a medias.
+ */
+export function lossReasonPatch(reason, actor = null) {
+  if (!reason) return { loss_reason: null, loss_reason_at: null, loss_reason_by: null };
+  return { loss_reason: reason, loss_reason_at: new Date(), loss_reason_by: actor?.id || null };
 }
 
 /**
@@ -770,7 +790,11 @@ export class LeadService {
         'autor.name as created_by_name',
         // Quién lo calificó. La ficha de los dos tableros sale de esta lista,
         // así que el nombre tiene que viajar acá y no solo en `getLeadById`.
-        'calificador.name as qualified_by_name'
+        'calificador.name as qualified_by_name',
+        // Y quién escribió por qué se perdió: es un juicio de una persona sobre
+        // ese lead, así que la ficha tiene que poder decir a quién preguntarle
+        // (misma razón que `qualified_by_name`).
+        'perdedor.name as loss_reason_by_name'
       )
       .leftJoin('projects', 'projects.lead_id', 'leads.id')
       .leftJoin('users as asesor', 'asesor.id', 'leads.assigned_user_id')
@@ -780,6 +804,7 @@ export class LeadService {
       // Quién calificó el lead: la ficha lo muestra al lado de la marca, para
       // poder preguntarle por un "No" que no se entiende.
       .leftJoin('users as calificador', 'calificador.id', 'leads.qualified_by')
+      .leftJoin('users as perdedor', 'perdedor.id', 'leads.loss_reason_by')
       .leftJoin('finance_income as pago', function () {
         this.on('pago.lead_id', '=', 'leads.id').andOn('pago.is_initial_payment', '=', db.raw('1'));
       })
@@ -1074,6 +1099,52 @@ export class LeadService {
   }
 
   /**
+   * Escribe POR QUÉ se perdió este lead (o borra el motivo).
+   *
+   * El motivo es un dato propio en CINCO estados: los cuatro del catálogo
+   * (`lossReason.js`) más el vacío, que es "nadie registró por qué" y separa al
+   * lead que nadie revisó del que alguien revisó y explicó. Un valor por
+   * defecto —cualquiera de los cuatro— haría que el motivo más común fuera el
+   * que nadie eligió, que es el mismo daño con el signo cambiado que hacía
+   * `qualified` cuando se derivaba de la etapa y decía "Sí" en 403 de 403.
+   *
+   * **Solo sobre un lead perdido** (409). No es una formalidad: los motivos se
+   * cuentan sobre los leads perdidos, y una fila fuera de ese conjunto rompe la
+   * única propiedad con la que el desglose se puede comprobar —los cuatro
+   * motivos más "sin motivo" suman los perdidos—. Es la misma pareja que la
+   * calidad de una reunión y su asistencia.
+   *
+   * Lo marca una **persona** y nunca un automatismo: el bot descarta leads, y
+   * dejarle elegir el motivo sería inventarlo — él no sabe si el contacto se
+   * fue por el precio o porque entró por error. Queda escrito quién y cuándo
+   * para poder preguntarle.
+   *
+   * No toca el funnel: el motivo describe una pérdida que ya ocurrió, no mueve
+   * la tarjeta. Por eso no pasa por `updateLeadStatus()` ni deja nada en
+   * `lead_stage_changes`, igual que calificar o asignar un responsable.
+   */
+  async setLossReason(id, value, { actor = null } = {}) {
+    const lead = await db('leads').where({ id }).first();
+    if (!lead) return null;
+
+    const reason = normalizeLossReason(value);
+    if (reason === undefined) {
+      const error = new Error(`Motivo de pérdida no válido: ${value}.`);
+      error.code = 'INVALID_LOSS_REASON';
+      throw error;
+    }
+
+    if (reason && !acceptsLossReason(lead.status)) {
+      const error = new Error('El motivo es de un lead perdido: primero hay que moverlo a "Perdido" o a "No Califica / Sin Resp.".');
+      error.code = 'LOSS_REASON_WITHOUT_LOSS';
+      throw error;
+    }
+
+    await db('leads').where({ id }).update(lossReasonPatch(reason, actor));
+    return this.getLeadById(id);
+  }
+
+  /**
    * La ficha de un lead de TikTok, buscada como se lo reconoce: por su columna
    * y, si no, por el marcador de las notas.
    *
@@ -1325,7 +1396,11 @@ export class LeadService {
         'setter.name as setter_name',
         'closer.name as closer_name',
         'autor.name as created_by_name',
-        'calificador.name as qualified_by_name'
+        'calificador.name as qualified_by_name',
+        // Y quién escribió por qué se perdió: es un juicio de una persona sobre
+        // ese lead, así que la ficha tiene que poder decir a quién preguntarle
+        // (misma razón que `qualified_by_name`).
+        'perdedor.name as loss_reason_by_name'
       )
       .leftJoin('projects', 'projects.lead_id', 'leads.id')
       .leftJoin('users as asesor', 'asesor.id', 'leads.assigned_user_id')
@@ -1333,6 +1408,7 @@ export class LeadService {
       .leftJoin('users as closer', 'closer.id', 'leads.closer_user_id')
       .leftJoin('users as autor', 'autor.id', 'leads.created_by')
       .leftJoin('users as calificador', 'calificador.id', 'leads.qualified_by')
+      .leftJoin('users as perdedor', 'perdedor.id', 'leads.loss_reason_by')
       .leftJoin('finance_income as pago', function () {
         this.on('pago.lead_id', '=', 'leads.id').andOn('pago.is_initial_payment', '=', db.raw('1'));
       })
@@ -1562,6 +1638,27 @@ export class LeadService {
     }
 
     const patch = { status };
+
+    /*
+     * El motivo de pérdida se va en cuanto el lead deja de estar perdido.
+     *
+     * Un "precio elevado" colgado de un lead que volvió a conversación abierta
+     * es un juicio sobre algo que ya no pasó, y además descuadra el desglose:
+     * los motivos se cuentan sobre los leads perdidos, así que una fila fuera
+     * de ese conjunto rompe la propiedad que permite comprobarlo (los cuatro
+     * motivos más "sin motivo" suman los perdidos). Es exactamente lo que hace
+     * la asistencia con la calidad de una reunión, y se borra acá porque es el
+     * único momento en que alguien puede enterarse: nadie va a volver a mirar
+     * esa fila.
+     *
+     * Entre dos etapas de pérdida no se toca —de «No Califica» a «Perdido» el
+     * motivo sigue siendo cierto—, y se borra también cuando el movimiento lo
+     * hace el bot: lo que deja de valer es el motivo, no quién mueve la tarjeta.
+     */
+    if (current.loss_reason && !acceptsLossReason(status)) {
+      Object.assign(patch, lossReasonPatch(null, null));
+    }
+
     if (staysCommercial && !current.sales_funnel_at) {
       patch.sales_funnel_at = db.fn.now();
       Object.assign(patch, setterSeal(current, actor, actorType));
