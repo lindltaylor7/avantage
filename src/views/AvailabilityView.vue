@@ -65,6 +65,114 @@
       <a :href="googleTestResult.meetLink" target="_blank" rel="noopener">{{ googleTestResult.meetLink }}</a>
     </p>
 
+    <!--
+      Banco de horas libres de los closers. Va pegado a la tarjeta de Google
+      porque es la pregunta siguiente: arriba está TU calendario, acá en qué
+      calendarios agenda Avan.
+    -->
+    <section v-if="canSeeBank" class="bank-card">
+      <div class="bank-header">
+        <div class="bank-titles">
+          <h4>🏦 Banco de horas de los closers</h4>
+          <p class="bank-sub">
+            Avan ofrece por WhatsApp las horas libres de los closers marcados y crea cada reunión en el
+            calendario de quien la recibe. La misma hora libre para dos closers se ofrece una sola vez y se la
+            queda el que menos reuniones tiene.
+          </p>
+        </div>
+        <div class="bank-actions">
+          <button class="btn-action-secondary bank-refresh" @click="fetchBank" :disabled="isLoadingBank">
+            {{ isLoadingBank ? 'Cargando...' : '🔄 Actualizar' }}
+          </button>
+          <button
+            v-if="canManageBank && !bankMigrationPending"
+            class="btn-action-primary"
+            @click="saveBank"
+            :disabled="isSavingBank || !isBankDirty"
+          >
+            {{ isSavingBank ? 'Guardando...' : (isBankDirty ? '💾 Guardar banco' : '✅ Guardado') }}
+          </button>
+        </div>
+      </div>
+
+      <p v-if="bankMigrationPending" class="info-box alert-box">⚠️ {{ bankMigrationPending }}</p>
+      <p v-if="bankError" class="info-box alert-box">⚠️ {{ bankError }}</p>
+      <p v-if="bankSavedMessage" class="info-box success-box">✅ {{ bankSavedMessage }}</p>
+
+      <!--
+        Nadie en condiciones de recibir una reunión significa que Avan no puede
+        agendar NINGUNA: deja de ofrecer horarios y transfiere cada lead a una
+        persona. Es el aviso más importante de esta pantalla, así que va arriba
+        y no deducido de que todas las filas digan "sin Calendar".
+      -->
+      <p v-else-if="bankMembers.length > 0 && bookableCount === 0" class="info-box alert-box">
+        ⚠️ Ahora mismo Avan no puede agendar ninguna reunión: ningún closer del banco tiene su Google Calendar
+        conectado y su horario semanal pintado. Los leads que lleguen a ese paso se transfieren a una persona.
+      </p>
+
+      <p v-if="!isLoadingBank && bankMembers.length === 0" class="bank-empty">
+        No hay nadie en el área comercial todavía. El banco se arma con quien pueda trabajar leads.
+      </p>
+
+      <ul v-else class="bank-list">
+        <li
+          v-for="member in bankMembers"
+          :key="member.user_id"
+          class="bank-row"
+          :class="{ 'bank-row-in': bankSelected.has(member.user_id) }"
+        >
+          <label class="bank-pick" :title="canManageBank ? 'Recibe reuniones de Avan' : 'Solo quien administra el bot puede cambiar el banco'">
+            <input
+              type="checkbox"
+              :checked="bankSelected.has(member.user_id)"
+              :disabled="!canManageBank || !!bankMigrationPending"
+              @change="toggleBankMember(member.user_id)"
+            />
+          </label>
+
+          <span class="bank-avatar" :style="{ backgroundColor: avatarColor(member.name) }">
+            <img v-if="member.avatar_url" :src="member.avatar_url" :alt="member.name" />
+            <template v-else>{{ initials(member.name) }}</template>
+          </span>
+
+          <div class="bank-info">
+            <strong class="bank-name">{{ member.name }}</strong>
+            <span class="bank-role">{{ member.role_name || 'Sin perfil' }}</span>
+            <!--
+              El motivo solo se muestra de quien está marcado: de los demás no
+              falta nada, simplemente no están en el banco.
+            -->
+            <span v-if="bankSelected.has(member.user_id) && member.blocked_label" class="bank-blocked">
+              ⚠️ {{ member.blocked_label }}
+            </span>
+          </div>
+
+          <!--
+            Cada estado va con su palabra y no solo con el color: el verde y el
+            ámbar son el mismo color con deuteranopía, y de esto depende a quién
+            se le pide que conecte su cuenta.
+          -->
+          <div class="bank-tags">
+            <span class="pill" :class="member.google_connected ? 'pill-success' : 'pill-warning'">
+              {{ member.google_connected ? '📅 Calendar conectado' : '📅 Sin Calendar' }}
+            </span>
+            <span class="pill" :class="member.availability_blocks > 0 ? 'pill-success' : 'pill-warning'">
+              {{ member.availability_blocks > 0 ? `🗓️ Horario: ${formatHours(member.availability_blocks / 2)} a la semana` : '🗓️ Sin horario' }}
+            </span>
+            <span v-if="member.free_hours !== null" class="pill pill-neutral">
+              ⏳ {{ formatHours(member.free_hours) }} libres
+            </span>
+            <span class="pill pill-neutral">🤝 {{ member.upcoming_meetings }} {{ member.upcoming_meetings === 1 ? 'reunión' : 'reuniones' }}</span>
+          </div>
+        </li>
+      </ul>
+
+      <p class="bank-note">
+        Conectar Google y pintar el horario solo lo puede hacer cada uno desde su propia pantalla de
+        «Mi Disponibilidad»: el panel no puede entrar a la cuenta de otra persona.
+      </p>
+    </section>
+
     <!-- Próximas reuniones agendadas por Avan -->
     <section class="meetings-card">
       <div class="meetings-header">
@@ -155,6 +263,10 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { apiFetch } from '../apiClient.js';
+import { hasPermission } from '../auth.js';
+// El círculo con iniciales es el MISMO de Proyectos y de los tableros de leads:
+// la misma persona tiene que verse igual en todas las pantallas.
+import { avatarColor, initials } from '../avatars.js';
 
 const DAYS = [
   { value: 0, label: 'Lunes', short: 'Lun' },
@@ -231,6 +343,104 @@ async function fetchUpcomingMeetings() {
     console.warn('No se pudo obtener las próximas reuniones:', error);
   } finally {
     isLoadingMeetings.value = false;
+  }
+}
+
+/* ---------------- Banco de horas libres de los closers ------------------- */
+/*
+ * En qué calendarios agenda Avan. Hasta el 30/11/2026 era UNA persona fija en
+ * el `.env`: todas las reuniones del equipo caían en su calendario y las horas
+ * libres de los demás no existían para nadie.
+ *
+ * Verlo admite también `calendar.view` —quien lleva la agenda necesita saber de
+ * quién son las horas que Avan ofrece— y cambiarlo es `bot.manage`. La pantalla
+ * recorta lo que OFRECE; el servidor es el que manda (la ruta pide los mismos
+ * permisos y comprueba que cada marcado sea del área comercial).
+ */
+const canSeeBank = computed(() => hasPermission(['bot.manage', 'calendar.view']));
+const canManageBank = ref(false);
+const bankMembers = ref([]);
+const bankSelected = reactive(new Set());
+const bankSnapshot = ref('');
+const isLoadingBank = ref(false);
+const isSavingBank = ref(false);
+const bankError = ref('');
+const bankSavedMessage = ref('');
+// Llega solo si la tabla del banco no existe todavía en ese servidor: ahí Avan
+// sigue agendando con el asesor del `.env` (lo de siempre) y lo que falta es
+// correr la migración.
+const bankMigrationPending = ref('');
+
+const bookableCount = computed(() => bankMembers.value.filter((member) => member.bookable).length);
+
+function bankCurrentSnapshot() {
+  return [...bankSelected].sort((a, b) => a - b).join(',');
+}
+
+const isBankDirty = computed(() => bankCurrentSnapshot() !== bankSnapshot.value);
+
+function toggleBankMember(userId) {
+  if (bankSelected.has(userId)) bankSelected.delete(userId);
+  else bankSelected.add(userId);
+}
+
+/**
+ * Las horas se escriben con media hora cuando la tienen ("4,5 h"): los bloques
+ * son de media hora, así que redondear a horas enteras mostraría "4 h" para
+ * cuatro horas y media y la cuenta no cerraría con el horario pintado.
+ */
+function formatHours(hours) {
+  const value = Number(hours) || 0;
+  return `${Number.isInteger(value) ? value : value.toFixed(1).replace('.', ',')} h`;
+}
+
+async function fetchBank() {
+  if (!canSeeBank.value) return;
+  isLoadingBank.value = true;
+  bankError.value = '';
+  try {
+    const response = await apiFetch('/api/booking-advisors');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo obtener el banco de horas.');
+    bankMembers.value = data.members || [];
+    canManageBank.value = !!data.canManage;
+    bankMigrationPending.value = data.migrationPending || '';
+    // Lo marcado se reconstruye desde el servidor: si alguien lo cambió en otra
+    // pestaña, lo que se ve es lo que de verdad está guardado.
+    bankSelected.clear();
+    for (const member of bankMembers.value) {
+      if (member.in_bank) bankSelected.add(member.user_id);
+    }
+    bankSnapshot.value = bankCurrentSnapshot();
+  } catch (error) {
+    bankError.value = error.message;
+  } finally {
+    isLoadingBank.value = false;
+  }
+}
+
+async function saveBank() {
+  isSavingBank.value = true;
+  bankError.value = '';
+  bankSavedMessage.value = '';
+  try {
+    const response = await apiFetch('/api/booking-advisors', {
+      method: 'PUT',
+      body: JSON.stringify({ userIds: [...bankSelected] })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo guardar el banco de horas.');
+    bankSnapshot.value = bankCurrentSnapshot();
+    bankSavedMessage.value = 'El banco de horas quedó guardado.';
+    setTimeout(() => { bankSavedMessage.value = ''; }, 3000);
+    // Se vuelve a pedir la lista para traer las horas libres de quien acaba de
+    // entrar al banco: son una consulta a Google por persona y el guardado no
+    // las devuelve.
+    await fetchBank();
+  } catch (error) {
+    bankError.value = error.message;
+  } finally {
+    isSavingBank.value = false;
   }
 }
 
@@ -439,6 +649,7 @@ onMounted(() => {
   fetchAvailability();
   fetchGoogleStatus();
   fetchUpcomingMeetings();
+  fetchBank();
   window.addEventListener('mouseup', handleGlobalMouseUp);
 });
 
@@ -616,6 +827,164 @@ onUnmounted(() => {
   display: flex;
   gap: 0.5rem;
   flex-shrink: 0;
+}
+
+/* ---------------- Banco de horas libres de los closers ------------------- */
+
+.bank-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 1.1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.bank-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.bank-titles h4 {
+  font-size: 0.9rem;
+  color: var(--accent-cyan);
+  margin-bottom: 0.3rem;
+}
+
+.bank-sub {
+  font-size: 0.8rem;
+  color: var(--text-sub);
+  line-height: 1.45;
+  max-width: 64ch;
+}
+
+.bank-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.bank-refresh {
+  padding: 0.35rem 0.8rem;
+  font-size: 0.78rem;
+}
+
+.bank-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.bank-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+/* El marcado se distingue por el borde y no solo por el fondo: el relleno de
+   color se pierde en pantallas con poco contraste. */
+.bank-row-in {
+  border-color: rgba(46, 125, 70, 0.4);
+  background: rgba(46, 125, 70, 0.06);
+}
+
+.bank-pick {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.bank-pick input {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.bank-pick input:disabled {
+  cursor: not-allowed;
+}
+
+.bank-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.bank-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bank-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.bank-name {
+  font-size: 0.86rem;
+  color: var(--text-main);
+}
+
+.bank-role {
+  font-size: 0.75rem;
+  color: var(--text-sub);
+}
+
+.bank-blocked {
+  font-size: 0.75rem;
+  color: var(--accent-rose);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.bank-tags {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.bank-empty,
+.bank-note {
+  font-size: 0.78rem;
+  color: var(--text-sub);
+  line-height: 1.45;
+}
+
+/* En el celular la fila se apila: cuatro píldoras y un nombre no entran en una
+   línea de 380 px, y apretarlas deja texto cortado que no dice nada. */
+@media (max-width: 760px) {
+  .bank-row {
+    flex-wrap: wrap;
+  }
+
+  .bank-tags {
+    justify-content: flex-start;
+    width: 100%;
+    padding-left: 2.6rem;
+  }
 }
 
 .meetings-card {

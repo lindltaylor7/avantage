@@ -62,6 +62,7 @@ import { AdvisorAvailabilityService } from './services/advisorAvailabilityServic
 import { InstagramService } from './services/instagramService.js';
 import { InstagramWebhookService } from './services/instagramWebhookService.js';
 import { GoogleCalendarService } from './services/googleCalendarService.js';
+import { BookingPoolService } from './services/bookingPoolService.js';
 import { DeliverableCalendarService } from './services/deliverableCalendarService.js';
 import { ScheduledMeetingService, activeMeetingForLead } from './services/scheduledMeetingService.js';
 import { CalendarSyncService } from './services/calendarSyncService.js';
@@ -305,6 +306,20 @@ const whatsappMessageService = new WhatsappMessageService();
 const whatsappBotSettingsService = new WhatsappBotSettingsService();
 const metaEmbeddedSignupService = new MetaEmbeddedSignupService();
 const googleCalendarService = new GoogleCalendarService();
+/*
+ * El banco de horas de los closers: de acá salen las horas que Avan ofrece por
+ * WhatsApp, y cada bloque viaja con el closer en cuyo calendario se va a crear
+ * el evento (ver `bookingPoolService.js`).
+ *
+ * `fallbackAdvisorId` es el asesor que el `.env` traía como EL asesor: ya no
+ * decide quién agenda —eso lo dice la tabla `booking_advisors`— y queda solo
+ * para las conversaciones que estaban a medio agendar en el despliegue, cuyos
+ * bloques se guardaron en la sesión sin closer.
+ */
+const bookingPoolService = new BookingPoolService({
+  googleCalendarService,
+  fallbackAdvisorId: Number(process.env.GOOGLE_BOOKING_ADVISOR_USER_ID) || 1
+});
 // Recibe el cliente de Google porque la reunión cargada a mano desde el panel
 // crea el evento ella misma (el bot, en cambio, ya lo trae creado).
 const scheduledMeetingService = new ScheduledMeetingService({ googleCalendarService });
@@ -355,7 +370,7 @@ const documentService = new DocumentService({ quoteService, contractService });
  */
 const leadHandoffService = new LeadHandoffService({ leadService, routingService: leadRoutingService });
 const botQualityService = new BotQualityService();
-const whatsappBotService = new WhatsappBotService({ ollamaService, emailService, leadService, whatsappMessageService, settingsService: whatsappBotSettingsService, googleCalendarService, scheduledMeetingService, notificationService, handoffService: leadHandoffService, qualityService: botQualityService });
+const whatsappBotService = new WhatsappBotService({ ollamaService, emailService, leadService, whatsappMessageService, settingsService: whatsappBotSettingsService, googleCalendarService, bookingPool: bookingPoolService, scheduledMeetingService, notificationService, handoffService: leadHandoffService, qualityService: botQualityService });
 const whatsappWebhookService = new WhatsappWebhookService({ botService: whatsappBotService });
 const ycloudWebhookService = new YCloudWebhookService({ botService: whatsappBotService });
 
@@ -893,6 +908,84 @@ app.get('/api/availability/:userId', requireAuth, requirePermission('calendar.vi
   } catch (error) {
     console.error('❌ Error al obtener la disponibilidad del asesor:', error);
     res.status(500).json({ error: 'Error al obtener la disponibilidad.', details: error.message });
+  }
+});
+
+/* -------------------- Banco de horas libres de los closers ------------------ */
+/*
+ * En qué calendarios puede agendar Avan. Hasta el 30/11/2026 era UNA persona
+ * fija en el `.env` (`GOOGLE_BOOKING_ADVISOR_USER_ID`): todas las reuniones del
+ * equipo caían en su calendario y las horas libres de los demás no existían
+ * para nadie. Ver `bookingPoolService.js`.
+ */
+
+/**
+ * El área comercial con quién está en el banco y qué le falta a cada uno.
+ *
+ * Sale el equipo COMPLETO y no solo los del banco: la pregunta que se viene a
+ * contestar acá es "¿por qué el closer nuevo no recibe reuniones?", y eso no se
+ * puede contestar con una lista en la que todavía no está.
+ *
+ * Leerlo admite también `calendar.view` —quien lleva la agenda necesita poder
+ * ver de quién son las horas que Avan ofrece— pero cambiarlo es `bot.manage`:
+ * de esta lista depende en qué calendario AJENO se crea un evento.
+ */
+app.get('/api/booking-advisors', requireAuth, requireAnyPermission('bot.manage', 'calendar.view'), async (req, res) => {
+  try {
+    // Las horas libres de cada uno son una consulta a Google por persona, así
+    // que se pueden dejar fuera: la pantalla las pide aparte para que la lista
+    // y sus casillas aparezcan de inmediato.
+    const withHours = req.query.hours !== '0';
+    const team = await userService.listCommercialTeam();
+    // `migrationPending` llega solo si la tabla todavía no existe en este
+    // entorno: ahí el banco es el asesor del `.env` (lo de siempre) y la
+    // pantalla lo dice en vez de ofrecer casillas que no se van a guardar.
+    const { members, migrationPending = null } = await bookingPoolService.rosterForScreen({ team, withHours });
+    res.json({
+      members,
+      migrationPending,
+      canManage: (req.user.permissions || []).includes('bot.manage'),
+      googleConfigured: googleCalendarService.isConfigured()
+    });
+  } catch (error) {
+    console.error('❌ Error al obtener el banco de horas:', error);
+    res.status(500).json({ error: 'Error al obtener el banco de horas.', details: error.message });
+  }
+});
+
+/**
+ * Reemplaza el banco por los closers marcados (foto completa, igual que el
+ * horario semanal). El orden de llegada es el orden del banco, que es el
+ * desempate del reparto por carga.
+ *
+ * Se comprueba en el SERVIDOR que cada uno sea del área comercial: el
+ * desplegable de la pantalla no puede ser la única puerta, por lo mismo que
+ * `assignLead()` rechaza con 422 a quien no es del área — acá el daño sería
+ * peor, porque se le crearían eventos en el calendario a alguien que no
+ * atiende leads.
+ */
+app.put('/api/booking-advisors', requireAuth, requirePermission('bot.manage'), async (req, res) => {
+  try {
+    const pedidos = Array.isArray(req.body?.userIds) ? req.body.userIds.map(Number) : [];
+    const team = await userService.listCommercialTeam();
+    const permitidos = new Set(team.map((usuario) => usuario.id));
+    const ajenos = pedidos.filter((id) => !permitidos.has(id));
+    if (ajenos.length > 0) {
+      return res.status(422).json({
+        error: 'Solo se puede agendar en el calendario de alguien del área comercial.',
+        details: `Fuera del área: ${ajenos.join(', ')}`
+      });
+    }
+
+    await bookingPoolService.setRoster(pedidos, { actor: req.user });
+    const { members } = await bookingPoolService.rosterForScreen({ team, withHours: false });
+    res.json({ members });
+  } catch (error) {
+    // 503 cuando falta la migración: no es un error de quien marcó las
+    // casillas, y devolverle el SQL crudo no le dice qué hacer.
+    if (error.status === 503) return res.status(503).json({ error: error.message });
+    console.error('❌ Error al guardar el banco de horas:', error);
+    res.status(500).json({ error: 'Error al guardar el banco de horas.', details: error.message });
   }
 });
 

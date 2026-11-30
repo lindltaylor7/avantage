@@ -105,7 +105,10 @@ function makeNudgeBot({ slot = null } = {}) {
   bot.logged = logged;
   bot.logActivity = (entry) => { logged.push(entry); };
   bot.updateSession = async () => {};
-  bot.googleCalendarService = {
+  // Las horas salen del banco de los closers y no del calendario de un asesor
+  // (`bookingPoolService.js`), así que el doble va ahí: el banco pregunta por
+  // bloques sin recibir un `userId` y los devuelve con su closer pegado.
+  bot.bookingPool = {
     getUpcomingFreeSlots: async () => (slot ? [slot] : [])
   };
   return bot;

@@ -105,8 +105,12 @@ function makeBot({ free = [], ollama = {} } = {}) {
     parseSchedulingChoice: async () => { throw new Error('no debería llegar al LLM'); },
     ...ollama
   };
-  bot.googleCalendarService = {
+  // El doble es del banco de horas de los closers y no del calendario de un
+  // asesor: desde el 30/11/2026 los bloques salen de ahí (ver
+  // `bookingPoolService.js`).
+  bot.bookingPool = {
     getUpcomingFreeSlots: async () => free,
+    getFreeSlotsNearTime: async () => free,
     rankFreeSlots: (slots) => slots
   };
   return bot;

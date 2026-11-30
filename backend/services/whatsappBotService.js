@@ -105,10 +105,19 @@ export function nextSendAt({ now, reserved = 0, configuredGapMs, typingMs }) {
   return reserved === 0 ? now + gapMs : Math.max(now + floorMs, reserved + gapMs);
 }
 
-// Asesor cuyo Google Calendar usa el bot para agendar las llamadas que
-// ofrece al terminar de calificar el tema (por ahora uno solo, fijo, en vez
-// de resolver dinámicamente a partir de "assigned_to" del lead).
-const BOOKING_ADVISOR_USER_ID = Number(process.env.GOOGLE_BOOKING_ADVISOR_USER_ID) || 1;
+/*
+ * De dónde salen las horas que el bot ofrece: del **banco de horas de los
+ * closers** (`bookingPoolService.js`, tabla `booking_advisors`), no de un
+ * asesor fijo.
+ *
+ * Hasta el 30/11/2026 era UNA persona, la del `GOOGLE_BOOKING_ADVISOR_USER_ID`
+ * del `.env`: su horario semanal cruzado con su Google Calendar era toda la
+ * agenda que el bot sabía ofrecer, y todas las reuniones del equipo caían en su
+ * calendario. Esa variable ya no decide quién agenda; sigue en el `.env` solo
+ * como respaldo de las conversaciones que estaban a medio agendar en el momento
+ * del despliegue (sus bloques se guardaron sin closer), y la lee el banco al
+ * construirse — ver `bookingAdvisorFor()`.
+ */
 
 // Horizonte máximo de agendamiento: solo se ofrecen (y aceptan) horarios de
 // hoy hasta N días más adelante. days = N + 1 en los constructores de bloques,
@@ -1582,7 +1591,7 @@ function academicProfilePayload(answers) {
 }
 
 export class WhatsappBotService {
-  constructor({ ollamaService, emailService, leadService, whatsappMessageService, settingsService, googleCalendarService, scheduledMeetingService, notificationService, handoffService = null, qualityService = null }) {
+  constructor({ ollamaService, emailService, leadService, whatsappMessageService, settingsService, googleCalendarService, bookingPool = null, scheduledMeetingService, notificationService, handoffService = null, qualityService = null }) {
     this.ollamaService = ollamaService;
     this.emailService = emailService;
     this.leadService = leadService;
@@ -1591,6 +1600,19 @@ export class WhatsappBotService {
     this.notificationService = notificationService;
     this.settingsService = settingsService || new WhatsappBotSettingsService();
     this.googleCalendarService = googleCalendarService;
+    /*
+     * De dónde salen las horas que se le ofrecen al lead: el banco de los
+     * closers, no un asesor. El bot le hace al banco las MISMAS preguntas que
+     * le hacía al calendario de una persona —los próximos bloques, los de un
+     * día, los más cercanos a una hora— y recibe cada bloque con su closer
+     * pegado; `googleCalendarService` le queda para crear el evento en el
+     * calendario que ese bloque diga.
+     *
+     * Se inyecta y es opcional por lo mismo que `handoffService`: hay pruebas
+     * que instancian el servicio para ejercitar una regla de conversación y no
+     * tienen por qué montar la base ni Google.
+     */
+    this.bookingPool = bookingPool;
     // La derivación al CRM (`lead_handoffs`) y el monitor de calidad
     // (`bot_quality_events`). Los dos son OPCIONALES y el bot funciona igual
     // sin ellos: son registro, no parte de la conversación, y los tests que
@@ -3271,9 +3293,9 @@ export class WhatsappBotService {
       // el paso donde más se pierde.
       if (!scheduling && !isWarmup) return generic;
 
-      const [slot] = await this.googleCalendarService.getUpcomingFreeSlots(
-        BOOKING_ADVISOR_USER_ID, { limit: 1, days: BOOKING_WINDOW_DAYS }
-      );
+      // El contacto sale de la sesión: acá no llega como argumento, y de él
+      // depende que el banco respete al closer que ya lo venía atendiendo.
+      const [slot] = await this.bookingPool.getUpcomingFreeSlots({ limit: 1, days: BOOKING_WINDOW_DAYS, waId: session.wa_id });
       if (!slot) return generic;
 
       if (isWarmup) {
@@ -4001,10 +4023,20 @@ Enlace: ${meeting.meet_link}` : '';
     try {
       if (!this.googleCalendarService?.isConfigured()) throw new Error('Google Calendar no configurado en el servidor');
 
-      const connection = await this.googleCalendarService.getConnection(BOOKING_ADVISOR_USER_ID);
-      if (!connection) throw new Error('El asesor por defecto no tiene Google Calendar conectado');
+      /*
+       * Que haya ALGUIEN en el banco que pueda recibir una reunión. Antes era
+       * "¿el asesor por defecto tiene su Google conectado?"; ahora alcanza con
+       * que lo tenga uno de los closers del banco, y la pregunta la contesta el
+       * banco porque además de la conexión mira el horario semanal: un closer
+       * sin horario pintado no aporta un solo bloque, así que darlo por bueno
+       * acá terminaría prometiéndole al lead una reunión que no se puede
+       * agendar.
+       */
+      if (!(await this.bookingPool.hasBookableAdvisor())) {
+        throw new Error('Ningún closer del banco de horas puede recibir reuniones (falta conectar su Google Calendar o pintar su horario)');
+      }
 
-      const preview = await this.googleCalendarService.getUpcomingFreeSlots(BOOKING_ADVISOR_USER_ID, { limit: 1, days: BOOKING_WINDOW_DAYS });
+      const preview = await this.bookingPool.getUpcomingFreeSlots({ limit: 1, days: BOOKING_WINDOW_DAYS, waId });
       if (preview.length === 0) throw new Error(`Sin bloques libres en los próximos ${MAX_BOOKING_DAYS_AHEAD} días`);
 
       const session = await this.getSession(waId);
@@ -4398,15 +4430,11 @@ Enlace: ${meeting.meet_link}` : '';
    * si al día siguiente hay algo mejor. La lista final se reordena entera para
    * que el primer número siga siendo el más parecido a lo que pidió.
    */
-  async _fillNearbySlots(slots, preferredTime) {
+  async _fillNearbySlots(slots, preferredTime, waId = null) {
     if (!preferredTime) return slots;
     if (slots.length >= MIN_SLOTS_TO_OFFER) return orderSlotsForDisplay(slots);
 
-    const nearby = await this.googleCalendarService.getFreeSlotsNearTime(
-      BOOKING_ADVISOR_USER_ID,
-      preferredTime,
-      { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS }
-    );
+    const nearby = await this.bookingPool.getFreeSlotsNearTime(preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
 
     const merged = [...slots];
     for (const slot of nearby) {
@@ -4414,7 +4442,7 @@ Enlace: ${meeting.meet_link}` : '';
       if (!merged.some((existing) => existing.startTime === slot.startTime)) merged.push(slot);
     }
 
-    const ranked = this.googleCalendarService.rankFreeSlots(merged, preferredTime).slice(0, SLOTS_TO_OFFER);
+    const ranked = this.bookingPool.rankFreeSlots(merged, preferredTime).slice(0, SLOTS_TO_OFFER);
     return orderSlotsForDisplay(ranked);
   }
 
@@ -4454,9 +4482,7 @@ Enlace: ${meeting.meet_link}` : '';
         return this._answerAvailabilityConstraint(waId, answers, scheduling, text);
       }
 
-      const ranked = await this.googleCalendarService.getFreeSlotsNearTime(
-        BOOKING_ADVISOR_USER_ID, parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS }
-      );
+      const ranked = await this.bookingPool.getFreeSlotsNearTime(parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
       const nearSlots = orderSlotsForDisplay(ranked);
       if (nearSlots.length === 0) {
         // Se entendió el pedido (un momento del día, sin fecha concreta) pero
@@ -4495,9 +4521,7 @@ Enlace: ${meeting.meet_link}` : '';
     // abajo con la lista nueva.
     const previousSlots = scheduling.slots;
 
-    const slots = await this.googleCalendarService.getFreeSlotsForDate(
-      BOOKING_ADVISOR_USER_ID, date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime }
-    );
+    const slots = await this.bookingPool.getFreeSlotsForDate(date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime, waId });
 
     if (slots.length > 0) {
       // Solo se busca coincidencia exacta con una hora que el contacto DIJO.
@@ -4570,7 +4594,7 @@ Enlace: ${meeting.meet_link}` : '';
     }
     scheduling.deniedDays = [...(scheduling.deniedDays || []), date];
 
-    const reason = await this._unavailableDayReason(date);
+    const reason = await this._unavailableDayReason(date, waId);
 
     await this.updateSession(waId, { answers: JSON.stringify(answers) });
     await this.send(
@@ -4624,9 +4648,7 @@ Enlace: ${meeting.meet_link}` : '';
     // de darle una negativa: la lista que tenía delante son solo los primeros
     // bloques, no todo lo que hay.
     if (read.fits.length === 0) {
-      const fresh = await this.googleCalendarService.getUpcomingFreeSlots(
-        BOOKING_ADVISOR_USER_ID, { limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS }
-      );
+      const fresh = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       const others = orderSlotsForDisplay(fresh.filter((s) => !offered.some((o) => o.startTime === s.startTime)));
 
       if (others.length === 0) {
@@ -4682,16 +4704,14 @@ Enlace: ${meeting.meet_link}` : '';
    * margen. Y un día más allá del horizonte que abrimos no es "sin espacio":
    * es agenda que todavía no existe.
    */
-  async _unavailableDayReason(date) {
+  async _unavailableDayReason(date, waId = null) {
     const dayLabel = date === limaTodayIso() ? 'hoy' : dayLabelWithArticle(date);
 
     const [y, m, d] = limaTodayIso().split('-').map(Number);
     const horizon = new Date(Date.UTC(y, m - 1, d + MAX_BOOKING_DAYS_AHEAD)).toISOString().slice(0, 10);
     if (date > horizon) return `Todavía no tenemos la agenda abierta para ${dayLabel}.`;
 
-    const withoutLeadTime = await this.googleCalendarService.getFreeSlotsForDate(
-      BOOKING_ADVISOR_USER_ID, date, { limit: 1, minLeadTimeMinutes: 0 }
-    );
+    const withoutLeadTime = await this.bookingPool.getFreeSlotsForDate(date, { limit: 1, minLeadTimeMinutes: 0, waId });
     const hours = Math.round(MIN_BOOKING_LEAD_MINUTES / 60);
 
     return withoutLeadTime.length > 0
@@ -4843,7 +4863,7 @@ Enlace: ${meeting.meet_link}` : '';
    * otro día/hora.
    */
   async promptForDate(waId) {
-    const upcoming = await this.googleCalendarService.getUpcomingFreeSlots(BOOKING_ADVISOR_USER_ID, { limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS });
+    const upcoming = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
     const days = [...new Set(upcoming.map((s) => s.date))].sort();
 
     const { answers, scheduling } = this._readScheduling(await this.getSession(waId));
@@ -4887,12 +4907,12 @@ Enlace: ${meeting.meet_link}` : '';
         // y el contacto recibía horarios de otro día sin una sola palabra
         // sobre el que había pedido: se guarda para decírselo.
         const droppedDate = date && !explicitDate ? date : null;
-        droppedDayNotice = droppedDate ? await this._unavailableDayReason(droppedDate) : '';
+        droppedDayNotice = droppedDate ? await this._unavailableDayReason(droppedDate, waId) : '';
 
         const targetDate = explicitDate || (preferredTime ? days[0] : null);
 
         if (targetDate) {
-          const daySlots = await this.googleCalendarService.getFreeSlotsForDate(BOOKING_ADVISOR_USER_ID, targetDate, { limit: SLOTS_TO_OFFER, nearTime: preferredTime });
+          const daySlots = await this.bookingPool.getFreeSlotsForDate(targetDate, { limit: SLOTS_TO_OFFER, nearTime: preferredTime, waId });
           if (daySlots.length > 0) {
             // Solo se le puede afirmar o negar una hora que él haya dicho: la
             // que el parser dedujo de un "temprano" no es suya.
@@ -4913,7 +4933,7 @@ Enlace: ${meeting.meet_link}` : '';
               return;
             }
 
-            const slots = await this._fillNearbySlots(daySlots, preferredTime);
+            const slots = await this._fillNearbySlots(daySlots, preferredTime, waId);
             // Si la lista terminó mezclando días, cada opción ya lleva su
             // fecha y nombrar un solo día en la entradilla confundiría.
             const spansDays = new Set(slots.map((slot) => slot.date)).size > 1;
@@ -5089,22 +5109,16 @@ ${numberedList(fullSlotLabels(offer))}
     // Nombró un día → los horarios de ese día; solo una hora → los más
     // cercanos a esa hora en toda la ventana de agenda.
     let slots = parsed.date
-      ? await this.googleCalendarService.getFreeSlotsForDate(
-        BOOKING_ADVISOR_USER_ID, parsed.date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime }
-      )
-      : await this.googleCalendarService.getFreeSlotsNearTime(
-        BOOKING_ADVISOR_USER_ID, parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS }
-      );
+      ? await this.bookingPool.getFreeSlotsForDate(parsed.date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime, waId })
+      : await this.bookingPool.getFreeSlotsNearTime(parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
 
     let notice = '';
     if (slots.length === 0) {
       // Lo que pidió no existe, pero la intención de cambiar sí es real: se le
       // explica y se le ofrece lo que sí hay, en vez de devolverlo al paso del
       // correo como si no hubiera dicho nada.
-      notice = parsed.date ? `${await this._unavailableDayReason(parsed.date)} ` : 'Para esa hora ya no nos queda agenda. ';
-      slots = await this.googleCalendarService.getUpcomingFreeSlots(
-        BOOKING_ADVISOR_USER_ID, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS }
-      );
+      notice = parsed.date ? `${await this._unavailableDayReason(parsed.date, waId)} ` : 'Para esa hora ya no nos queda agenda. ';
+      slots = await this.bookingPool.getUpcomingFreeSlots({ limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
       if (slots.length === 0) {
         delete answers.__scheduling;
         await this.updateSession(waId, { answers: JSON.stringify(answers) });
@@ -5282,7 +5296,7 @@ ${numberedList(fullSlotLabels(offer))}
     // se guardan para no volver a consultar en cada intento.
     let availableDays = scheduling.availableDays;
     if (!availableDays || availableDays.length === 0) {
-      const upcoming = await this.googleCalendarService.getUpcomingFreeSlots(BOOKING_ADVISOR_USER_ID, { limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS });
+      const upcoming = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       availableDays = [...new Set(upcoming.map((s) => s.date))].sort();
       scheduling.availableDays = availableDays;
     }
@@ -5319,7 +5333,7 @@ ${numberedList(fullSlotLabels(offer))}
     // los días; la confirmación nombra la fecha completa, así que si se
     // refería a otro día lo ve ahí mismo y lo corrige.
     if (!date && preferredTime) {
-      const freeSlots = await this.googleCalendarService.getUpcomingFreeSlots(BOOKING_ADVISOR_USER_ID, { limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS });
+      const freeSlots = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       availableDays = [...new Set(freeSlots.map((s) => s.date))].sort();
       scheduling.availableDays = availableDays;
 
@@ -5355,10 +5369,10 @@ ${numberedList(fullSlotLabels(offer))}
 
     this._clearStepMisses(scheduling);
 
-    const daySlots = await this.googleCalendarService.getFreeSlotsForDate(BOOKING_ADVISOR_USER_ID, date, { limit: SLOTS_TO_OFFER, nearTime: preferredTime });
+    const daySlots = await this.bookingPool.getFreeSlotsForDate(date, { limit: SLOTS_TO_OFFER, nearTime: preferredTime, waId });
     if (daySlots.length === 0) {
       // Se ocupó la última franja de ese día entre que se propuso y ahora.
-      const fresh = await this.googleCalendarService.getUpcomingFreeSlots(BOOKING_ADVISOR_USER_ID, { limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS });
+      const fresh = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       scheduling.availableDays = [...new Set(fresh.map((s) => s.date))].sort();
       delete scheduling.availableWindows;
       if (scheduling.availableDays.length === 0) {
@@ -5391,7 +5405,7 @@ ${numberedList(fullSlotLabels(offer))}
     // Si pidió una hora concreta y justo esa no está libre, se dice
     // explícitamente en vez de mandarle una lista que parece ignorarlo. Y si
     // ese día apenas tiene un bloque, se completa con los de los otros días.
-    const slots = await this._fillNearbySlots(daySlots, preferredTime);
+    const slots = await this._fillNearbySlots(daySlots, preferredTime, waId);
     let intro;
     if (exact) {
       intro = `${capitalizeFirst(dayLabelWithArticle(date))} a las ${formatClockLabel(preferredTime)} sí lo tenemos libre. Confírmame con el número y lo agendo:`;
@@ -5471,7 +5485,7 @@ ${numberedList(fullSlotLabels(offer))}
       if (await this._answerDayRequestWhileChoosing(waId, answers, scheduling, trimmed)) return;
 
       if (preferredTime) {
-        const ranked = await this.googleCalendarService.getFreeSlotsNearTime(BOOKING_ADVISOR_USER_ID, preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS });
+        const ranked = await this.bookingPool.getFreeSlotsNearTime(preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
         const nearSlots = orderSlotsForDisplay(ranked);
         if (nearSlots.length > 0) {
           scheduling.slots = nearSlots;
@@ -5544,7 +5558,7 @@ ${numberedList(fullSlotLabels(shown))}`);
 
     let fresh;
     try {
-      fresh = await this.googleCalendarService.getUpcomingFreeSlots(BOOKING_ADVISOR_USER_ID, { limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS });
+      fresh = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
     } catch (error) {
       this.logActivity({ type: 'slot_reply_lookup_failed', waId, text, error: error.message });
       return false;
@@ -5571,7 +5585,7 @@ ${numberedList(fullSlotLabels(shown))}`);
         : read.kind === 'part_of_day' ? `Claro 🙌 Estos son los horarios que tengo${where}:`
           : `Sin problema 🙌 Estos son otros horarios que tengo${where}:`;
     } else if (pool.length > 0 && read.part) {
-      const ranked = this.googleCalendarService.rankFreeSlots(pool, PART_ANCHORS[read.part]);
+      const ranked = this.bookingPool.rankFreeSlots(pool, PART_ANCHORS[read.part]);
       offered = orderSlotsForDisplay(ranked.slice(0, SLOTS_TO_OFFER));
       intro = `En ${partLabel} no tengo horarios libres estos días 🙏 Lo más cercano que tengo es:`;
     } else {
@@ -5708,6 +5722,43 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
    * `promptForDate`).
    */
   async _reofferBecauseSlotPassed(waId, slot, text = null) {
+    return this._reofferSlots(waId, slot, text, {
+      logType: 'stale_slot_reoffered',
+      notice: `El horario que teníamos${slot?.label ? ` (*${slot.label}*)` : ''} ya pasó 🙈 Te paso los próximos libres:`
+    });
+  }
+
+  /**
+   * El horario se ocupó entre que se le ofreció y que lo aceptó, y **ningún**
+   * closer del banco lo tiene libre.
+   *
+   * Es un caso nuevo del banco de horas y no el de arriba: ahí el horario pasó
+   * —culpa del reloj, y no hay nada que hacer—, y acá sigue siendo un horario
+   * válido que simplemente ya no está. La diferencia importa porque es lo único
+   * que el contacto puede entender: decirle "ya pasó" de una hora de mañana se
+   * lee como un error del sistema.
+   *
+   * Lo normal es que esto no llegue a pasar: el banco primero intenta pasarle
+   * la reunión a otro closer que tenga esa misma hora libre, así que acá solo
+   * se cae cuando se ocuparon todos.
+   */
+  async _reofferBecauseSlotTaken(waId, slot) {
+    return this._reofferSlots(waId, slot, null, {
+      logType: 'taken_slot_reoffered',
+      notice: `Justo nos tomaron ese horario${slot?.label ? ` (*${slot.label}*)` : ''} 🙈 Estos son los que tengo libres ahora:`
+    });
+  }
+
+  /**
+   * Borra el horario que ya no sirve, se lo explica al contacto y le ofrece la
+   * agenda de nuevo.
+   *
+   * Los dos motivos (pasó / lo tomaron) comparten todo menos la frase: el paso
+   * al que se vuelve, las marcas que hay que limpiar de la sesión y la lista
+   * que se vuelve a ofrecer son las mismas, y con una copia por motivo el
+   * tercero que aparezca se olvidaría de limpiar una de ellas.
+   */
+  async _reofferSlots(waId, slot, text, { logType, notice }) {
     const { answers, scheduling } = this._readScheduling(await this.getSession(waId));
     if (!scheduling) return;
 
@@ -5718,8 +5769,8 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
     if (text && SCHEDULE_CHANGE_HINT_RE.test(text)) scheduling.when = text;
 
     await this.updateSession(waId, { status: 'scheduling_time', answers: JSON.stringify(answers) });
-    this.logActivity({ type: 'stale_slot_reoffered', waId, slot: slot?.label || null, text });
-    await this.send(waId, `El horario que teníamos${slot?.label ? ` (*${slot.label}*)` : ''} ya pasó 🙈 Te paso los próximos libres:`);
+    this.logActivity({ type: logType, waId, slot: slot?.label || null, text });
+    await this.send(waId, notice);
     return this.promptForDate(waId);
   }
 
@@ -5846,8 +5897,31 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
     // título (ver `meetingEventTitle`).
     const lead = await this.leadService.findByPhone(waId);
 
+    /*
+     * En qué calendario cae la reunión. El closer viene pegado al bloque desde
+     * que se le ofreció al lead (el banco se lo atribuyó entonces, repartiendo
+     * por carga), y acá solo se comprueba que siga libre: entre que se ofreció
+     * una hora y que el contacto la acepta pasan minutos, y en esos minutos
+     * pudo ocuparse.
+     *
+     * Si se ocupó, el banco cambia la reunión de persona y el lead se queda con
+     * SU hora —los demás closers que también la tenían libre viajan con el
+     * bloque—, que es justo lo que con un asesor único no se podía hacer. Solo
+     * cuando ninguno la tiene libre se vuelve a ofrecer: crear el evento igual
+     * sería prometerle una reunión que nadie va a atender.
+     */
+    const booking = await this.bookingPool.resolveAdvisorForBooking(slot);
+    if (!booking.advisorUserId) {
+      this.logActivity({ type: 'slot_taken_before_booking', waId, slot: slot.label, reason: booking.reason });
+      return this._reofferBecauseSlotTaken(waId, slot);
+    }
+    const advisorUserId = booking.advisorUserId;
+    if (booking.switched) {
+      this.logActivity({ type: 'booking_advisor_switched', waId, slot: slot.label, advisorUserId });
+    }
+
     try {
-      const event = await this.googleCalendarService.createMeetEvent(BOOKING_ADVISOR_USER_ID, {
+      const event = await this.googleCalendarService.createMeetEvent(advisorUserId, {
         summary: meetingEventTitle({ leadName: lead?.full_name, contactPhone, waId, isPhone }),
         description:
           `Agendada automáticamente por Avan (WhatsApp) con el contacto ${waId}.\n` +
@@ -5879,7 +5953,7 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
           await this.scheduledMeetingService.create({
             leadId: lead?.id ?? null,
             waId,
-            advisorUserId: BOOKING_ADVISOR_USER_ID,
+            advisorUserId,
             topic: scheduling.topic,
             startTime: slot.startTime,
             endTime: slot.endTime,
@@ -5898,7 +5972,14 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
           await this.notificationService.create({
             type: 'meeting_booked',
             title: `Reunión agendada con ${name || waId}`,
-            body: `${slot.label} — ${isPhone ? '📞 Telefónica' : '💻 Meet'}${scheduling.discount ? ` (${scheduling.discount}% dto)` : ''}${scheduling.topic ? ` — ${scheduling.topic}` : ''}`,
+            /*
+             * El aviso dice CON QUIÉN es. Con un asesor único sobraba —era
+             * siempre el mismo—, pero el banco reparte entre varios closers:
+             * sin el nombre, un aviso que le suena a todo el equipo en el
+             * teléfono no le dice a nadie si la reunión es suya, y de eso
+             * depende quién se prepara para atenderla.
+             */
+            body: `${slot.label} — ${isPhone ? '📞 Telefónica' : '💻 Meet'}${booking.advisorName ? ` — Closer: ${booking.advisorName}` : ''}${scheduling.discount ? ` (${scheduling.discount}% dto)` : ''}${scheduling.topic ? ` — ${scheduling.topic}` : ''}`,
             link: '/admin/availability'
           });
         } catch (notifyError) {

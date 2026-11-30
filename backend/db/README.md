@@ -148,6 +148,7 @@ código diciendo cosas distintas. El test las exige desde `20261125000000`.
 | `20261126000000_alter_scheduled_meetings_add_attendance.js` | Agrega `scheduled_meetings.attendance` / `attendance_at` / `attendance_by`: si el contacto **asistió** a la reunión. La tabla sabía si la reunión se había cancelado (el evento desapareció del Google Calendar del asesor) pero no si alguien se presentó, así que todo lo que mide el embudo contaba como cita a la que nadie fue — un anuncio que trae gente que agenda y no aparece se leía igual que uno que trae gente que se presenta. Tres estados, como `leads.qualified`: el vacío es "nadie lo registró" y no "no vino" (un `false` por defecto mostraría como ausencias todas las reuniones viejas, que son casi todas). Lo marca una persona y nunca un automatismo: Google Calendar no sabe quién entró a la sala. Texto y no booleano porque esto crece ("reprogramada en el acto", "asistió tarde"). |
 | `20261127000000_alter_leads_add_tiktok_smart_plus.js` | Agrega `leads.tiktok_parent_ad_id`, `tiktok_creative_id`, `tiktok_video_id`, `tiktok_video_name` y `tiktok_creative_valid_from` / `_to`: la jerarquía de las campañas **Smart+** de TikTok, que no tienen un anuncio y una pieza sino un anuncio **padre** y piezas creativas que la plataforma combina y rota sola. El CRM guardaba un solo `tiktok_ad_id`, así que de un lead de Smart+ no se podía decir qué pieza lo trajo ni se podía decir que no se sabía. El gasto se reporta al padre, así que el costo por cita y por venta se calculan ahí (con el gasto en el padre y las citas en la pieza, la división no da el costo de nada) y la pieza queda **desconocida** — nunca se infiere por descarte. Anuncio, pieza y video son tres ids DISTINTOS: un mismo video vive en varias piezas. Nacen vacías y no hay backfill: TikTok no expone el nivel hijo en esta cuenta hoy, y esa es la respuesta correcta (ver `MINIMUM_ACCESS` en `bridgeContract.js` y `diagnosticarSmartPlus.js`). |
 | `20261128000000_create_tiktok_capi_tables.js` | Crea `tiktok_capi_stage_events` (qué etapa se le reporta a TikTok y con qué evento estándar) y `tiktok_capi_events` (la bitácora de lo enviado, con el **código propio de TikTok** además del estado HTTP: la Business API responde 200 con el fallo adentro, y un rechazo anotado como enviado no se reintenta nunca). Es la hermana de `meta_capi_*`: TikTok nos manda los leads y nunca se enteraba de lo que pasó después, así que su optimización solo podía perseguir "más formularios llenados". El identificador es el `lead_id` de TikTok y nada más —no hay equivalente del `ctwa_clid`—, y se guarda también en la bitácora para que el envío se pueda explicar si la ficha se borra. Siembra las etapas clave resolviéndolas como el resto del sistema. Las credenciales son del `.env`. |
+| `20261209000000_create_booking_advisors.js` | Crea `booking_advisors`: el **banco de horas libres**, o sea en qué calendarios puede agendar Avan. Hasta el 30/11/2026 era UNA persona y vivía en el `.env` (`GOOGLE_BOOKING_ADVISOR_USER_ID`): su horario semanal cruzado con su Google Calendar era toda la agenda que el bot sabía ofrecer, así que con un segundo closer las reuniones del equipo entero caen en el calendario de uno mientras las horas libres del otro no existen para nadie — y nada falla a la vista. Es una **tabla y no una lista derivada del permiso**: de ella depende en qué calendario AJENO se crea un evento, y por permiso entrarían los administradores (que lo tienen por tenerlos todos) y Marketing; un lead asignado por error se reasigna, una reunión agendada en el calendario de otra persona ya le ocupó la hora y le avisó al cliente. `position` es solo el desempate determinista del reparto por carga. La migración **siembra el id del `.env`**: con la tabla vacía el banco no tiene a nadie y el bot dejaría de agendar en el mismo despliegue que vino a agendar con más gente. |
 
 ### Cronograma de pagos y entregables bloqueados
 
@@ -371,6 +372,38 @@ cualquier cambio de columnas. La regla vive en `backend/services/salesFunnelStag
 El único lugar donde se escribe `leads.status` es `leadService.updateLeadStatus()`, y ahí viven las
 dos reglas: sellar al entrar, y **no dejar salir** salvo que el actor sea una persona. El bot y los
 automatismos del backend reciben el lead sin cambios y el intento queda registrado.
+
+### El banco de horas: en qué calendarios agenda Avan
+
+Las horas que el bot ofrece por WhatsApp salen del **banco de horas de los closers** y no de un
+asesor fijo: `booking_advisors` dice quiénes lo forman, y de cada uno se cruza su horario semanal
+(`advisor_availability`) con su propio Google Calendar (`google_calendar_connections`, que ya era
+por usuario). Las reglas están en `backend/services/bookingPool.js` (puras, con test) y el acceso a
+datos en `bookingPoolService.js`.
+
+Tres cosas que conviene no deshacer:
+
+- **El lead ve horas, no personas.** La lista que recibe es la de siempre ("1) Mar, 2 dic, 10:00
+  a.m.") y nunca nombra al closer: preguntarle con quién quiere reunirse es un paso más en el camino
+  que más leads pierde. El closer viaja **pegado al bloque** (`advisorUserId`) desde que se ofrece, y
+  de ahí lo lee el alta del evento — volver a resolverlo al confirmar podría dar otra persona (la
+  carga cambió entre medio) y entonces la reunión no sería la que el lead aceptó.
+- **La misma hora libre para dos closers se ofrece una sola vez**, y lo que duplica el banco es la
+  CAPACIDAD: si un lead reserva las 10:00 con uno, el siguiente sigue viendo las 10:00 libres porque
+  el otro las tiene. Se la queda el que **menos reuniones** tiene en la ventana de agenda (empate →
+  orden del banco → id más bajo, que es lo que hace la elección determinista), salvo que uno de ellos
+  ya venga atendiendo a ese contacto: una reunión que se mueve no cambia de persona.
+- **Un closer solo aporta horas con las tres cosas**: estar marcado en el banco, tener su Google
+  Calendar conectado y haber pintado su horario semanal. Las dos últimas solo las puede hacer él
+  —nadie entra a la cuenta de otro—, así que el motivo de que no aporte viaja a la pantalla
+  (`blocked_reason` / `blocked_label`, misma idea que `delivery_blocked` en Entregables) en vez de
+  dejar un "0 horas" sin explicación.
+
+Y una consecuencia del banco que antes no se podía: si el closer al que se le atribuyó una hora se
+ocupa entre que se ofrece y que el lead la acepta, la reunión **cambia de persona y el lead se queda
+con su hora** (los demás que la tenían libre viajan con el bloque). Solo cuando ninguno la tiene
+libre se vuelve a ofrecer la agenda — crear el evento igual sería prometer una reunión que nadie va a
+atender.
 
 ### `lead_stage_changes`: por qué se movió este lead
 

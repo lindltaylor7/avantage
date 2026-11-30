@@ -1786,6 +1786,80 @@ antes de tocar el arranque de producción.
   lleva además **separador por día** ("Hoy", "Ayer", la fecha): solo con la hora, "10:50" puede ser de
   hace un minuto o de hace tres semanas, y de eso depende si corresponde contestar o presentarse de
   nuevo. El sondeo de 12 s **no arrastra la vista** si el operador subió a releer (`stuckToBottom`).
+- **Avan agenda en el calendario de VARIOS closers: el banco de horas libres**
+  (`booking_advisors`, `backend/services/bookingPool.js` con test + `bookingPoolService.js`,
+  `GET`/`PUT /api/booking-advisors`, tarjeta «Banco de horas de los closers» en
+  `AvailabilityView.vue`). Hasta el 30/11/2026 el agendamiento del bot era UNA persona fija en el
+  `.env` (`GOOGLE_BOOKING_ADVISOR_USER_ID`, por defecto el usuario 1): su horario semanal
+  (`advisor_availability`) cruzado con su Google Calendar era toda la agenda que el CRM sabía
+  ofrecer. Con un segundo closer eso falla de las dos maneras posibles —las reuniones del equipo
+  entero caen en el calendario de uno mientras las horas libres del otro no existen para nadie— y
+  ninguna de las dos se ve: el bot sigue ofreciendo horarios y agendando sin que nada falle.
+  **La conexión con Google ya era de cada uno** (`google_calendar_connections`, `user_id` único, la
+  de cada asesor con su Meet y su disponibilidad colgando): lo que faltaba era que el bot las
+  mirara todas.
+  El banco es una **tabla y no una lista derivada del permiso**, al revés que el área comercial
+  (`leads.view`/`setter.view`) y que el reparto de leads: de esta lista depende **en qué calendario
+  ajeno se crea un evento**, y por permiso entrarían los administradores —que lo tienen por
+  tenerlos todos— y Marketing, que ve el funnel para medir campañas. Es el mismo problema del
+  desplegable de asignación (de ahí `worksLeads()`) con una consecuencia peor: un lead asignado por
+  error se reasigna, una reunión agendada en el calendario de otra persona ya le ocupó la hora y le
+  avisó al cliente. Por lo mismo la fila es la decisión de alguien y no un efecto de otra cosa: que
+  un asesor conecte su Google —cosa que hace para que le agenden a mano— no puede meterlo solo en
+  la cola del bot. La migración **siembra el id del `.env`**, que es lo que hace que nada cambie al
+  desplegar: con la tabla vacía el banco no tiene a nadie y el bot dejaría de agendar justo en el
+  despliegue que vino a agendar con más gente (misma regla que «un tipo sin filas va a todos» en
+  `notification_routing`).
+  **El lead ve horas, no personas.** La lista que recibe es la de siempre («1) Mar, 2 dic, 10:00
+  a. m.») y nunca nombra al closer: de quién es el calendario es asunto interno, y preguntarle con
+  quién quiere reunirse es un paso más en el camino que más leads pierde. El closer viaja **pegado
+  al bloque** (`advisorUserId`, dentro de `scheduling.slots` de la sesión) desde que se ofreció, y
+  de ahí lo lee el alta del evento — volver a resolverlo al confirmar podría dar otra persona (la
+  carga cambió entre medio) y entonces la reunión no sería la que el lead aceptó. Un bloque sin
+  closer cae al asesor del `.env` (`bookingAdvisorFor()`): es el respaldo de las conversaciones que
+  estaban a medio agendar en el despliegue, y sin él cada una se habría caído al confirmar.
+  La **misma hora libre para dos closers se ofrece una sola vez** —el lead ve horas, así que dos
+  «10:00 a. m.» en una lista numerada no son dos opciones sino un error de la lista— y lo que
+  duplica el banco es la **capacidad**: reservada las 10:00 con uno, el siguiente lead las sigue
+  viendo libres porque el otro las tiene. Se la queda el que **menos reuniones** tiene en la
+  ventana de agenda (`scheduled_meetings` no canceladas), y el reparto por carga es lo que hace que
+  el closer nuevo reciba trabajo: con un orden fijo no recibiría nada hasta que el primero se
+  llene. Los desempates —orden del banco, después id más bajo— no son criterios de negocio sino lo
+  que vuelve la elección **determinista**: sin ellos, dos lecturas seguidas de la misma agenda
+  podrían atribuir la misma hora a personas distintas y el bloque que el lead ve en pantalla no
+  sería el que se le reserva. Le gana a todo el closer que **ya venía atendiendo a ese contacto**
+  (su última reunión no cancelada): una reunión que se mueve no cambia de persona, y repartir eso
+  por carga es ahorrarle media hora a un closer a costa de hacerle repetir todo al cliente. La
+  carga **no se va incrementando** mientras se reparte la lista: de los tres o cuatro bloques
+  ofrecidos se reserva uno, y la atribución se recalcula entera en la lectura siguiente contra la
+  carga real.
+  Un closer **aporta horas solo con las tres cosas** (marcado en el banco + Google conectado +
+  horario pintado), y las dos últimas solo las puede hacer él —nadie entra a la cuenta de otro—,
+  así que el motivo viaja a la pantalla (`blocked_reason` / `blocked_label`, misma idea y mismas
+  razones que `delivery_blocked` en Entregables) en vez de dejar un «0 horas» sin explicación. La
+  tarjeta lista el área comercial **completa** y no solo el banco: la pregunta que contesta es «¿por
+  qué el closer nuevo no recibe reuniones?», y eso no se puede contestar con una lista en la que
+  todavía no está. `offerScheduling` pregunta por el banco (`hasBookableAdvisor()`) y no por una
+  conexión: un closer sin horario pintado no aporta un solo bloque, así que darlo por bueno
+  terminaría prometiéndole al lead una reunión que no se puede agendar.
+  **Y una hora que se ocupa entre que se ofrece y que el lead la acepta ya no se pierde**: al
+  reservar se comprueba contra la agenda real (`resolveAdvisorForBooking()`) y, si el closer se
+  ocupó, la reunión **cambia de persona y el lead se queda con su hora** —los demás que la tenían
+  libre viajan con el bloque en `advisorCandidates`—. Solo si ninguno la tiene libre se vuelve a
+  ofrecer la agenda (`_reofferBecauseSlotTaken`, hermano del de «ya pasó»: decirle «ya pasó» de una
+  hora de mañana se lee como un error del sistema). Un fallo al comprobar **no** bloquea la
+  reserva: la comprobación existe para evitar una reunión doble, y perder una reunión confirmada es
+  peor.
+  Las consultas a Google van en **paralelo** (una por closer, así el reloj del bot no crece con cada
+  persona que entra al equipo), un closer con el token caído **no apaga el banco** (su error se
+  anota y los demás siguen aportando) y **no se cachea nada**: una agenda cacheada unos segundos es
+  una reunión doble. El aviso del panel por una reunión agendada **nombra al closer**: con varios,
+  un aviso que le suena a todo el equipo y no dice de quién es la reunión no le dice a nadie que se
+  prepare. El banco expone a propósito **las mismas preguntas** que `googleCalendarService` contestaba
+  para un asesor (próximos bloques, los de un día, los más cercanos a una hora) pero sin recibir un
+  `userId`: cualquier forma distinta habría obligado a reescribir la conversación de agendamiento
+  entera —la parte del sistema con más reglas ganadas a fuerza de leads perdidos— para cambiar de
+  dónde salen las horas.
 - El módulo de **Calendario** (`/admin/calendario`, `CalendarView.vue`, permiso `calendar.view`) es
   la agenda del closer: las reuniones que agendó el bot por WhatsApp y las cargadas a mano, en una
   grilla mensual. Lee `scheduled_meetings`, que dejó de ser solo del bot — `wa_id` admite nulos (una
