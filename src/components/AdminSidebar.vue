@@ -108,6 +108,26 @@
           <span class="nav-label" v-if="!isCollapsed">Contratos</span>
         </router-link>
 
+        <!--
+          El archivo de lo que volvió firmado. Va aparte de "Contratos" porque
+          son dos trabajos: aquel EMITE el contrato y este guarda el papel que
+          el cliente devolvió — de ahí que tengan permisos distintos.
+        -->
+        <router-link
+          v-if="hasPermission('contracts.signed')"
+          to="/admin/contratos-firmados"
+          class="nav-item"
+          :class="{ 'is-active': $route.path === '/admin/contratos-firmados' }"
+          @click="closeMobile"
+        >
+          <svg class="nav-icon" style="color: var(--accent-emerald);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <path d="M14 2v6h6"/>
+            <polyline points="8.5 14.5 10.5 16.5 15 12"/>
+          </svg>
+          <span class="nav-label" v-if="!isCollapsed">Contratos Firmados</span>
+        </router-link>
+
         <router-link
           v-if="hasPermission('documents.view')"
           to="/admin/documents"

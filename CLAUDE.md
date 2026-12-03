@@ -2161,6 +2161,43 @@ antes de tocar el arranque de producción.
   `signed_contracts` está en **CASCADE** sobre el lead, así que `deletionBlockReason()` impide
   borrar una ficha que tenga uno: de todo lo que cuelga de un lead, el respaldo de la firma es lo
   único que no se puede volver a generar desde el sistema.
+- El **archivo de contratos firmados** (`/admin/contratos-firmados`, `SignedContractsView.vue`,
+  permiso `contracts.signed`, `GET /api/signed-contracts` → `signedContractService.archive()`) es
+  la otra mitad de lo anterior: eso contesta "¿qué firmó ESTE cliente?" desde su ficha, y esto
+  contesta "¿qué tenemos archivado?" sin saber de antemano a qué lead pertenece cada papel.
+  **No tiene tabla propia** —como Cobranzas y el Reporte de Leads—: es `signed_contracts` mirada
+  desde el trabajo de archivar.
+  Cuatro decisiones. (1) **La visibilidad es la del funnel y no una propia**: reusa
+  `leadService.visibilityQueryFor()` + `applyLeadVisibility()`, así que el archivo no puede ser una
+  puerta de atrás a los contratos de los leads que alguien no ve en su tablero, y `scope` viaja en
+  la respuesta para que la pantalla lo explique en vez de parecer vacía por error. Por lo mismo la
+  consulta es la que filtra y no la pantalla: los filtros y la paginación se resuelven en el
+  **servidor** (25 por página), porque filtrar en el navegador sobre lo cargado es "busca entre los
+  primeros 25" y el contrato que se viene a buscar es el que no está a mano.
+  (2) **El archivo dice qué le FALTA**: `pending` cuenta las ventas cerradas sin un solo documento
+  guardado y las **nombra** —un número que no se puede abrir no se puede perseguir—. "Venta
+  cerrada" se pregunta por el **proyecto abierto** y no por la etapa, que es lo que mueven el bot y
+  los automatismos: el mismo criterio con el que `isWonLead()` cuenta una venta en Campañas. La
+  lista se recorta a `PENDING_LIMIT` y el recorte viaja dicho (`truncated`), porque el conteo va
+  completo y la lista no.
+  (3) **El rango de fechas se aplica sobre `signed_at`** —la fecha de la FIRMA, que es por la que
+  se busca, y no el día en que alguien subió el archivo—, así que deja fuera a los documentos que
+  nadie fechó: eso se cuenta y se dice (`summary.sinFechaDeFirma`) en vez de que desaparezcan en
+  silencio, que es la regla de `bridgeContract.js`. Por lo mismo los sin fecha ordenan al **final**
+  y la celda dice "Sin fecha" con todas las letras: en una pantalla ordenada por esa columna, el
+  vacío se lee como un error de carga y no como "nadie la anotó".
+  (4) **El permiso es propio y no `contracts.manage`**: aquel es para EMITIR contratos —la
+  plantilla, las cláusulas, los importes— y esto es mirar lo que volvió firmado; cada permiso es un
+  botón del menú. Da **solo lectura**: los dos GET del lead lo admiten
+  (`requireAnyPermission('leads.view','setter.view','contracts.signed')`, el mismo patrón con el
+  que `leads.report` abre la conversación de WhatsApp) y registrar o borrar siguen pidiendo los
+  permisos del funnel, porque supervisar no es trabajar el lead. La migración lo siembra a quien ya
+  emite contratos (`contracts.manage`) y a quien administra el área comercial (`leads.manage_all`),
+  que es el único que ve el archivo completo.
+  La descarga sigue yendo por la ruta del **lead** (`fileUrlFor()`, armada en el servidor por lo
+  mismo que `leadDeepLink.js` arma el enlace al tablero): ahí el id del lead viaja en la URL y se
+  puede comprobar que el documento sea de ESE lead y no solo que exista. El enlace de Drive sí es
+  un `<a>`, porque ese archivo no es nuestro y no pasa por el panel.
 - El **Reporte de Setters** (`/admin/reporte-setters`, `SetterReportView.vue`, permiso
   `reports.setters`, `setterReportService.js`, `GET /api/setter-report?months=3|6|12`) contesta cómo
   le fue a cada setter: leads atribuidos, reuniones conseguidas, cierres y en qué etapa quedaron los

@@ -1102,6 +1102,41 @@ p.section-subheading {
   transform: translateY(-2px);
 }
 
+/* ---------------------------------------------------------------------------
+   BANDAS DE ESTADO DEL PANEL (.state-banner)
+
+   El renglón que una pantalla usa para decir algo sobre sí misma: un error de
+   carga, un aviso de configuración, "solo ves tus leads". Estaban copiadas
+   dentro del `<style scoped>` de Campañas y de Documentos, idénticas, así que
+   una pantalla nueva que las usara las dibujaba como un párrafo pelado — el
+   mismo fallo que tenían los `.btn-action-*` acá arriba, y por eso van con la
+   misma regla: SIN el prefijo `.admin-layout`, para que la copia scoped de
+   cualquier vista (0,2,0) siga ganando y ninguna pantalla existente cambie.
+   --------------------------------------------------------------------------- */
+
+.state-banner {
+  background: var(--bg-card-solid);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.25rem;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.state-banner code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--surface-2);
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+}
+
+/* El color nunca va solo: estas bandas llevan siempre su texto, y el `hint`
+   se distingue además por el borde punteado y no solo por el tono. */
+.state-error { border-color: var(--accent-rose); color: var(--accent-rose); }
+.state-ok { border-color: rgba(46, 125, 70, 0.4); color: var(--accent-emerald); }
+.state-hint { border-style: dashed; }
+
 /* El icono de "Actualizar" gira mientras carga. */
 .spin-animation {
   display: inline-block;

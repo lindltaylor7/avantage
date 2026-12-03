@@ -334,7 +334,9 @@ const financeOptionService = new FinanceOptionService();
 // pantallas no pueden decir cifras distintas.
 const generalReportService = new GeneralReportService({ financeLedgerService });
 const setterReportService = new SetterReportService({ leadService, userService });
-const signedContractService = new SignedContractService();
+// Recibe `leadService` porque el módulo de Contratos Firmados reusa la
+// visibilidad del funnel: cada quien ve los contratos de los leads que ve.
+const signedContractService = new SignedContractService({ leadService });
 // Avisa al equipo de Entregables cuando Finanzas verifica una cuota: es el
 // momento en que el trabajo atado a ella se puede entregar, y ocurre en otra
 // pantalla y a cargo de otra persona. El destinatario sale de la configuración
@@ -2916,7 +2918,7 @@ app.post('/api/leads/:id/notes', requireAuth, requireAnyPermission('leads.view',
  * cláusulas, los importes— y esto es parte de cerrar la venta, que lo hace
  * quien trabaja el lead. Subir el firmado no deja editar nada del contrato.
  */
-app.get('/api/leads/:id/signed-contracts', requireAuth, requireAnyPermission('leads.view', 'setter.view'), requireLeadVisible, async (req, res) => {
+app.get('/api/leads/:id/signed-contracts', requireAuth, requireAnyPermission('leads.view', 'setter.view', 'contracts.signed'), requireLeadVisible, async (req, res) => {
   try {
     const [documents, contracts] = await Promise.all([
       signedContractService.listByLead(req.params.id),
@@ -2957,7 +2959,7 @@ app.post('/api/leads/:id/signed-contracts', requireAuth, requireAnyPermission('l
 });
 
 /** Descarga del documento firmado guardado en disco. */
-app.get('/api/leads/:id/signed-contracts/:docId/file', requireAuth, requireAnyPermission('leads.view', 'setter.view'), requireLeadVisible, async (req, res) => {
+app.get('/api/leads/:id/signed-contracts/:docId/file', requireAuth, requireAnyPermission('leads.view', 'setter.view', 'contracts.signed'), requireLeadVisible, async (req, res) => {
   try {
     const document = await signedContractService.getById(req.params.docId);
     // Que exista no alcanza: tiene que ser de ESTE lead, que es el que acaba de
@@ -2991,6 +2993,35 @@ app.delete('/api/leads/:id/signed-contracts/:docId', requireAuth, requireAnyPerm
   } catch (error) {
     console.error('❌ Error al eliminar el contrato firmado:', error);
     res.status(500).json({ error: 'Error al eliminar el contrato firmado.', details: error.message });
+  }
+});
+
+/*
+ * =====================================================================
+ * ARCHIVO DE CONTRATOS FIRMADOS (/api/signed-contracts)
+ * =====================================================================
+ *
+ * La otra mitad de lo de arriba: eso contesta "¿qué firmó ESTE cliente?" desde
+ * su ficha, y esto contesta "¿qué tenemos archivado?" y "¿falta alguno?" sin
+ * abrir fichas de a una.
+ *
+ * El permiso es propio (`contracts.signed`) y no `contracts.manage`: aquel es
+ * para EMITIR contratos —la plantilla, las cláusulas, los importes— y esto es
+ * mirar lo que volvió firmado. Cada permiso es un botón del menú lateral.
+ *
+ * Acá no hay `requireLeadVisible` que valga, porque no hay un lead en la ruta:
+ * la visibilidad se aplica DENTRO de la consulta (`applyLeadVisibility()`, la
+ * misma del funnel), que es lo que impide que el archivo sea una puerta de
+ * atrás a los leads de otra persona. Descargar un documento sigue yendo por la
+ * ruta del lead, que es donde el id del lead viaja en la URL y se puede
+ * comprobar que el documento sea de ESE lead y no solo que exista.
+ */
+app.get('/api/signed-contracts', requireAuth, requirePermission('contracts.signed'), async (req, res) => {
+  try {
+    res.json(await signedContractService.archive(req.user, req.query));
+  } catch (error) {
+    console.error('❌ Error al obtener el archivo de contratos firmados:', error);
+    res.status(500).json({ error: 'Error al obtener los contratos firmados.', details: error.message });
   }
 });
 

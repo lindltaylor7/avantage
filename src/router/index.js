@@ -27,6 +27,7 @@ import FinanceView from '../views/FinanceView.vue';
 import CollectionsView from '../views/CollectionsView.vue';
 import CalendarView from '../views/CalendarView.vue';
 import ContractsView from '../views/ContractsView.vue';
+import SignedContractsView from '../views/SignedContractsView.vue';
 import DocumentsView from '../views/DocumentsView.vue';
 import PortalLoginView from '../views/portal/PortalLoginView.vue';
 import PortalActivateView from '../views/portal/PortalActivateView.vue';
@@ -79,6 +80,7 @@ const router = createRouter({
     { path: '/admin/cobranzas', name: 'collections', component: CollectionsView, meta: { requiresAuth: true, permission: 'collections.view' } },
     { path: '/admin/finance', name: 'finance', component: FinanceView, meta: { requiresAuth: true, permission: 'finance.view' } },
     { path: '/admin/contracts', name: 'contracts', component: ContractsView, meta: { requiresAuth: true, permission: 'contracts.manage' } },
+    { path: '/admin/contratos-firmados', name: 'signed-contracts', component: SignedContractsView, meta: { requiresAuth: true, permission: 'contracts.signed' } },
     { path: '/admin/documents', name: 'documents', component: DocumentsView, meta: { requiresAuth: true, permission: 'documents.view' } },
     { path: '/admin/whatsapp', name: 'whatsapp', component: WhatsAppView, meta: { requiresAuth: true, permission: 'whatsapp.view' } },
     { path: '/admin/availability', name: 'availability', component: AvailabilityView, meta: { requiresAuth: true, permission: 'availability.view' } },

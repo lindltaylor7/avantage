@@ -44,6 +44,7 @@ const PERMISOS = [
   { key: 'reports.general', label: 'Reporte General (gerencia)' },
   { key: 'reports.setters', label: 'Reporte de Setters (desempeño del equipo)' },
   { key: 'contracts.manage', label: 'Contratos' },
+  { key: 'contracts.signed', label: 'Contratos Firmados (archivo de lo firmado)' },
   { key: 'careers.manage', label: 'Catálogo de Carreras' },
   { key: 'roles.manage', label: 'Roles y Permisos' }
 ];
@@ -67,7 +68,7 @@ const ROLES = [
   {
     name: 'Closer',
     description: 'Cierra la venta: Funnel de Ventas, documentos y contratos',
-    permissions: ['leads.view', 'documents.view', 'contracts.manage', 'availability.view', 'whatsapp.view', 'collections.view', 'calendar.view']
+    permissions: ['leads.view', 'documents.view', 'contracts.manage', 'contracts.signed', 'availability.view', 'whatsapp.view', 'collections.view', 'calendar.view']
   }
 ];
 
