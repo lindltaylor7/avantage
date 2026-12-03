@@ -2305,8 +2305,8 @@ antes de tocar el arranque de producción.
   drop), y por eso en el celular el tablero es para mirar y entrar a la ficha, donde el desplegable
   de etapa sí mueve el lead.
 - **Mi perfil** (`/admin/perfil`, `ProfileView.vue`, entrada en el menú del avatar del navbar) es la
-  cuenta vista por su propio dueño: su **contraseña** y su **foto**. Es la única pantalla de
-  `/admin` **sin permiso** en el router, y a propósito: todo el mundo tiene una cuenta con una
+  cuenta vista por su propio dueño: su **contraseña** y su **foto**. Es una de las dos pantallas de
+  `/admin` **sin permiso** en el router (la otra es «Mi Horario»), y a propósito: todo el mundo tiene una cuenta con una
   contraseña, así que un permiso para entrar al propio perfil habría que darle a todos — y el día
   que a alguien no se le dé, esa persona se queda sin poder cambiarla. Las rutas (`/api/profile*`)
   **no reciben id**: el usuario es el del token. Con el id en la ruta, cada una tendría que
@@ -2345,6 +2345,51 @@ antes de tocar el arranque de producción.
   se aceptan SVG** aunque sean imágenes, que es la única exclusión: un SVG puede traer `<script>`
   adentro y, servido desde nuestro propio dominio, correría con los permisos de la página — subir
   una foto de perfil alcanzaría para robarle la sesión a quien la mire.
+- **Mi Horario** (`/admin/horario`, `WorkScheduleView.vue`, entrada «Horario» en el menú del avatar,
+  `GET`/`PUT /api/work-schedule`, tabla `work_schedule` + `workSchedule.js` con test y
+  `workScheduleService.js`) es la jornada de cada quien: en qué bloques de media hora trabaja y si
+  ese rato está **presencial** o **virtual**.
+  Es, con «Mi perfil», la **segunda pantalla de `/admin` sin permiso en el router**, y por la misma
+  razón: todo el mundo tiene una jornada que declarar, así que un permiso para editar la propia
+  habría que dárselo a todos — y el día que a alguien no se le dé, esa persona no puede registrar su
+  horario. Las rutas **no reciben id**: el usuario es el del token. Con el id en la ruta, cada una
+  tendría que comprobar que es el propio, y la que se olvide deja a cualquiera reescribiéndole el
+  horario a cualquiera.
+  **Tiene tabla propia y no unas columnas en `advisor_availability`** aunque las dos sean una grilla
+  semanal de bloques de media hora: aquella contesta «¿cuándo puedo recibir una REUNIÓN?» —de ella
+  cuelgan el banco de horas del bot, el cruce que pinta el Calendario y las horas que Avan le ofrece
+  a un lead— y un closer la pinta mucho más chica que su jornada. Esta contesta «¿cuándo trabajo y
+  desde dónde?» y **no decide nada del bot ni de la agenda**. Mezclarlas haría que pintar la jornada
+  completa le ofreciera al bot ocho horas de reuniones al día, que es lo contrario de lo que la
+  persona quiso decir; por eso la pantalla lo dice al pie en vez de dejar que se confundan.
+  `modality` es **texto y no un enum de MySQL**, por lo mismo que `scheduled_meetings.attendance` y
+  `meeting_quality`: esto crece («híbrido», «campo», «de guardia» son distinciones que el equipo ya
+  hace al hablar) y un enum obliga a un `ALTER TABLE` sobre una tabla en uso. Lo que se acepta lo
+  decide `normalizeModality()` en un solo sitio, y lo que **no se reconoce se descarta** en vez de
+  caer en un valor por defecto: guardar como «presencial» algo que vino mal escrito diría que
+  alguien está en la oficina un día que no lo está, que es el peor de los dos errores. El único es
+  (persona, día, hora) y **no** incluye la modalidad: un rato es presencial **o** virtual, así que
+  con la modalidad dentro de la clave la misma media hora podría quedar guardada dos veces diciendo
+  cosas distintas. `cleanBlocks()` desduplica quedándose con el **primero**, para que el resultado
+  no dependa del orden en que la pantalla recorrió su grilla.
+  Tres decisiones de la pantalla. (1) **La aritmética de la grilla se importa de
+  `src/availabilityGrid.js`** —los días (0 = lunes, que NO es el `getDay()` del navegador), los
+  bloques de media hora y el plegado en rangos corridos—: es la cuarta pantalla que la usa y no
+  agrega una copia, que es justo lo que ese módulo vino a evitar. (2) **La brocha se elige antes de
+  pintar**: un bloque tiene TRES estados (presencial, virtual, vacío), así que un clic que cicle
+  entre ellos obligaría a contar cuántas veces tocar cada casilla para dejar una franja entera en
+  virtual; los atajos pintan con la brocha activa y no con una modalidad fija, porque el caso normal
+  es «toda la semana presencial salvo los miércoles». (3) **El oliva y el azul son el par validado
+  del panel** (los mismos `--viz-1`/`--viz-2` del Reporte General, que pasaron el chequeo de
+  daltonismo en los dos temas), y aun así el color nunca va solo: la leyenda está arriba, cada
+  casilla lleva su `title` y el resumen de abajo escribe la modalidad de cada tramo con todas las
+  letras. Dos ratos pegados de modalidad distinta son **dos tramos** en ese resumen: unirlos diría
+  que el día entero fue de una sola forma.
+  El guardado es **foto completa** y no un diff, igual que `advisor_availability` y el banco de
+  closers: la grilla se pinta y se borra libremente, y un diff dejaría la puerta abierta a que un
+  bloque borrado sobreviva porque el cliente se olvidó de mandarlo. Al volver, la pantalla se
+  redibuja con lo que el servidor devolvió y no con lo que tenía: si descartó algún bloque, lo que
+  se ve tiene que ser lo que de verdad quedó guardado.
 - **La campana del panel también llega al teléfono** (`pushService.js`,
   `deviceTokenService.js`, tabla `device_tokens`, rutas `/api/devices*` y
   `/api/push/*`, y la app Flutter de `mobile/` — ver su README). La campana

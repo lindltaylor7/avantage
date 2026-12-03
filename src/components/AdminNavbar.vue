@@ -139,15 +139,26 @@
 
             <div class="dropdown-divider"></div>
 
-            <!-- "Mi perfil" va primero y sin `v-if`: es la única entrada del
-                 menú que no depende de ningún permiso, porque todo el mundo
-                 tiene cuenta. -->
+            <!-- "Mi perfil" va primero y sin `v-if`, como "Horario" acá abajo:
+                 son las dos entradas del menú que no dependen de ningún
+                 permiso, porque todo el mundo tiene cuenta y jornada. -->
             <router-link to="/admin/perfil" class="dropdown-item" @click="isUserMenuOpen = false">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
                 <circle cx="12" cy="7" r="4"/>
               </svg>
               Mi perfil
+            </router-link>
+
+            <!-- "Mi horario" va pegado al perfil y sin `v-if` por la misma
+                 razón: es la cuenta vista por su propio dueño, y todo el mundo
+                 tiene una jornada que declarar. -->
+            <router-link to="/admin/horario" class="dropdown-item" @click="isUserMenuOpen = false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <circle cx="12" cy="12" r="9"/>
+                <polyline points="12 7 12 12 15.5 14"/>
+              </svg>
+              Horario
             </router-link>
 
             <div class="dropdown-divider"></div>

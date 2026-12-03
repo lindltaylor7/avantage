@@ -27,6 +27,8 @@ import { LeadReportService } from './services/leadReportService.js';
 import { GeneralReportService } from './services/generalReportService.js';
 import { SetterReportService } from './services/setterReportService.js';
 import { SignedContractService } from './services/signedContractService.js';
+import { WorkScheduleService } from './services/workScheduleService.js';
+import { MODALITY_OPTIONS } from './services/workSchedule.js';
 import { MetaConversionsService } from './services/metaConversionsService.js';
 import { DocumentService } from './services/documentService.js';
 import { CampaignService } from './services/campaignService.js';
@@ -337,6 +339,9 @@ const setterReportService = new SetterReportService({ leadService, userService }
 // Recibe `leadService` porque el módulo de Contratos Firmados reusa la
 // visibilidad del funnel: cada quien ve los contratos de los leads que ve.
 const signedContractService = new SignedContractService({ leadService });
+// El horario de asistencia de cada quien (presencial / virtual). No depende de
+// nada más: es la grilla de una persona sobre sí misma.
+const workScheduleService = new WorkScheduleService();
 // Avisa al equipo de Entregables cuando Finanzas verifica una cuota: es el
 // momento en que el trabajo atado a ella se puede entregar, y ocurre en otra
 // pantalla y a cargo de otra persona. El destinatario sale de la configuración
@@ -530,6 +535,53 @@ app.delete('/api/profile/avatar', requireAuth, async (req, res) => {
   } catch (error) {
     console.error('❌ Error al quitar la foto de perfil:', error);
     res.status(400).json({ error: error.message || 'Error al quitar la foto de perfil.' });
+  }
+});
+
+/*
+ * =====================================================================
+ * MI HORARIO DE ASISTENCIA (/api/work-schedule)
+ * =====================================================================
+ *
+ * En qué bloques de media hora trabaja esta persona y si ese rato está
+ * presencial o virtual.
+ *
+ * Va con "Mi perfil" y por las mismas dos razones: **no pide más permiso que
+ * estar autenticado** —todo el mundo tiene un horario, así que un permiso para
+ * ver el propio habría que dárselo a todos, y el día que a alguien se le
+ * olvide esa persona no puede declarar el suyo— y **no recibe ningún id**: el
+ * usuario es `req.user.id`, el del token. Con el id en la ruta, cada una de
+ * estas tendría que comprobar que es el propio, y la que se olvide deja a
+ * cualquiera reescribiéndole el horario a cualquiera.
+ *
+ * No tiene nada que ver con `/api/availability/me`, que es la otra grilla
+ * semanal del panel: aquella son las horas que el closer deja libres para que
+ * Avan le agende REUNIONES, y de ella cuelgan el banco de horas y el cruce del
+ * Calendario. Esta es la jornada de la persona y no decide nada del bot — ver
+ * la migración de `work_schedule`.
+ */
+app.get('/api/work-schedule', requireAuth, async (req, res) => {
+  try {
+    const blocks = await workScheduleService.getByUser(req.user.id);
+    // El catálogo de modalidades viaja en la respuesta y no copiado en la
+    // pantalla: con una copia en cada lado, la que se agregue mañana aparece
+    // en la base y no en la leyenda.
+    res.json({ blocks, modalities: MODALITY_OPTIONS });
+  } catch (error) {
+    console.error('❌ Error al obtener el horario de asistencia:', error);
+    res.status(500).json({ error: 'Error al obtener tu horario.', details: error.message });
+  }
+});
+
+app.put('/api/work-schedule', requireAuth, async (req, res) => {
+  try {
+    const blocks = await workScheduleService.replaceForUser(req.user.id, req.body?.blocks, {
+      actorId: req.user.id
+    });
+    res.json({ blocks });
+  } catch (error) {
+    console.error('❌ Error al guardar el horario de asistencia:', error);
+    res.status(500).json({ error: 'Error al guardar tu horario.', details: error.message });
   }
 });
 
