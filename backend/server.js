@@ -585,6 +585,71 @@ app.put('/api/work-schedule', requireAuth, async (req, res) => {
   }
 });
 
+/*
+ * =====================================================================
+ * HORARIOS DEL EQUIPO (/api/work-schedules)
+ * =====================================================================
+ *
+ * Lo mismo de arriba pero sobre la jornada de OTRA persona, que es otra cosa:
+ * se hace sobre datos ajenos, así que tiene permiso propio
+ * (`schedules.manage`) y el id del usuario SÍ viaja en la ruta — es
+ * justamente lo que se está eligiendo.
+ *
+ * En plural y aparte de `/api/work-schedule` a propósito: la de arriba no
+ * recibe id para que ninguna de sus rutas tenga que comprobar que es la
+ * propia. Colgándole un `/:userId` opcional, la que se olvide de comprobarlo
+ * deja a cualquiera reescribiéndole el horario a cualquiera.
+ *
+ * No hay un POST de "crear": un horario es el conjunto de bloques de una
+ * persona, así que crearlo y cambiarlo son la misma operación —el PUT escribe
+ * la foto completa— y una ruta de alta aparte solo serviría para que la
+ * segunda vez fallara.
+ */
+app.get('/api/work-schedules', requireAuth, requirePermission('schedules.manage'), async (req, res) => {
+  try {
+    const users = await workScheduleService.rosterForScreen();
+    res.json({ users, modalities: MODALITY_OPTIONS });
+  } catch (error) {
+    console.error('❌ Error al obtener los horarios del equipo:', error);
+    res.status(500).json({ error: 'Error al obtener los horarios.', details: error.message });
+  }
+});
+
+app.get('/api/work-schedules/:userId', requireAuth, requirePermission('schedules.manage'), async (req, res) => {
+  try {
+    // Que el id sea un número no alcanza: tiene que ser una cuenta que exista,
+    // o la pantalla pintaría una grilla vacía de nadie y la guardaría.
+    const user = await userService.getProfile(req.params.userId);
+    if (!user) return res.status(404).json({ error: 'Esa cuenta ya no existe.' });
+
+    const blocks = await workScheduleService.getByUser(user.id);
+    res.json({ user, blocks, modalities: MODALITY_OPTIONS });
+  } catch (error) {
+    console.error('❌ Error al obtener el horario de un usuario:', error);
+    res.status(500).json({ error: 'Error al obtener el horario.', details: error.message });
+  }
+});
+
+app.put('/api/work-schedules/:userId', requireAuth, requirePermission('schedules.manage'), async (req, res) => {
+  try {
+    const user = await userService.getProfile(req.params.userId);
+    if (!user) return res.status(404).json({ error: 'Esa cuenta ya no existe.' });
+
+    // `actorId` es quien APRIETA el botón y no el dueño del horario: es lo que
+    // hace que la pantalla pueda decir "lo cambió Lucía el 9 de diciembre", que
+    // es lo único que contesta por qué una jornada no es la que su dueño
+    // recordaba. Sale de la sesión y nunca de un campo del formulario.
+    const blocks = await workScheduleService.replaceForUser(user.id, req.body?.blocks, {
+      actorId: req.user.id
+    });
+    console.log(`🕒 [Horarios] Horario de ${user.email} actualizado por ${req.user.email}`);
+    res.json({ blocks });
+  } catch (error) {
+    console.error('❌ Error al guardar el horario de un usuario:', error);
+    res.status(500).json({ error: 'Error al guardar el horario.', details: error.message });
+  }
+});
+
 /**
  * Sirve una foto de perfil.
  *

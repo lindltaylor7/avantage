@@ -359,6 +359,25 @@
           <span class="nav-label" v-if="!isCollapsed">Reparto de leads</span>
         </router-link>
 
+        <!--
+          Los horarios de asistencia del equipo. Va con Roles y Perfiles y no
+          con Calendario: lo que administra son las cuentas del panel, no la
+          agenda comercial.
+        -->
+        <router-link
+          v-if="hasPermission('schedules.manage')"
+          to="/admin/horarios"
+          class="nav-item"
+          :class="{ 'is-active': $route.path === '/admin/horarios' }"
+          @click="closeMobile"
+        >
+          <svg class="nav-icon" style="color: var(--accent-cyan);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/>
+            <polyline points="12 7 12 12 15.5 14"/>
+          </svg>
+          <span class="nav-label" v-if="!isCollapsed">Horarios</span>
+        </router-link>
+
         <router-link
           v-if="hasPermission('roles.manage')"
           to="/admin/roles"

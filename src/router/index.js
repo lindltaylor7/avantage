@@ -10,6 +10,7 @@ import DeliverablesView from '../views/DeliverablesView.vue';
 import RolesView from '../views/RolesView.vue';
 import ProfileView from '../views/ProfileView.vue';
 import WorkScheduleView from '../views/WorkScheduleView.vue';
+import WorkSchedulesView from '../views/WorkSchedulesView.vue';
 import CareersView from '../views/CareersView.vue';
 import LeadRoutingView from '../views/LeadRoutingView.vue';
 import LeadReportView from '../views/LeadReportView.vue';
@@ -67,6 +68,12 @@ const router = createRouter({
      * se edita es el del token (ver /api/work-schedule en server.js).
      */
     { path: '/admin/horario', name: 'work-schedule', component: WorkScheduleView, meta: { requiresAuth: true } },
+    /*
+     * El lado administrador del anterior. Este SÍ lleva permiso: ver y editar
+     * la jornada de otra persona es administración del panel, no la propia
+     * cuenta, y tiene que poder darse y quitarse.
+     */
+    { path: '/admin/horarios', name: 'work-schedules', component: WorkSchedulesView, meta: { requiresAuth: true, permission: 'schedules.manage' } },
     { path: '/admin/database', name: 'database', component: DatabaseView, meta: { requiresAuth: true, permission: 'database.view' } },
     { path: '/admin/leads', name: 'leads', component: LeadsView, meta: { requiresAuth: true, permission: 'leads.view' } },
     { path: '/admin/setter-funnel', name: 'setter-funnel', component: SetterFunnelView, meta: { requiresAuth: true, permission: 'setter.view' } },

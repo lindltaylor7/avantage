@@ -2372,6 +2372,8 @@ antes de tocar el arranque de producción.
   con la modalidad dentro de la clave la misma media hora podría quedar guardada dos veces diciendo
   cosas distintas. `cleanBlocks()` desduplica quedándose con el **primero**, para que el resultado
   no dependa del orden en que la pantalla recorrió su grilla.
+  La grilla no vive en la vista sino en **`WorkScheduleEditor.vue`**, compartido con «Horarios
+  del equipo» (ver abajo).
   Tres decisiones de la pantalla. (1) **La aritmética de la grilla se importa de
   `src/availabilityGrid.js`** —los días (0 = lunes, que NO es el `getDay()` del navegador), los
   bloques de media hora y el plegado en rangos corridos—: es la cuarta pantalla que la usa y no
@@ -2390,6 +2392,43 @@ antes de tocar el arranque de producción.
   bloque borrado sobreviva porque el cliente se olvidó de mandarlo. Al volver, la pantalla se
   redibuja con lo que el servidor devolvió y no con lo que tenía: si descartó algún bloque, lo que
   se ve tiene que ser lo que de verdad quedó guardado.
+- **Horarios del equipo** (`/admin/horarios`, `WorkSchedulesView.vue`, permiso `schedules.manage`,
+  `GET /api/work-schedules`, `GET`/`PUT /api/work-schedules/:userId` →
+  `workScheduleService.rosterForScreen()`) es el lado administrador de lo anterior: ver y cargar el
+  horario de cualquier cuenta del panel.
+  **Va en plural y aparte de `/api/work-schedule`**, que es el propio. Aquella no recibe id
+  justamente para que ninguna de sus rutas tenga que comprobar que es la propia; colgándole un
+  `/:userId` opcional, la que se olvide de comprobarlo deja a cualquiera reescribiéndole el horario
+  a cualquiera. Acá el id SÍ viaja en la ruta porque es lo que se está eligiendo, y el permiso es
+  propio (`schedules.manage`, sembrado a quien ya tiene `roles.manage`) porque editar datos ajenos
+  es administración del panel y tiene que poder darse y quitarse — «Mi Horario», en cambio, no
+  lleva permiso ninguno.
+  **No hay un POST de «crear»**: un horario es el conjunto de bloques de una persona, así que
+  crearlo y cambiarlo son la misma operación —el PUT escribe la foto completa, igual que
+  `advisor_availability` y el banco de closers— y una ruta de alta aparte solo serviría para que la
+  segunda vez fallara.
+  La **grilla es el MISMO componente** que usa cada quien para el suyo (`WorkScheduleEditor.vue`,
+  con la conversión entre bloques y casillas en `src/workScheduleCells.js`, probada): las dos
+  pantallas son el mismo trabajo visto desde dos puestos, y copiada, la segunda se queda atrás en
+  cuanto alguien ajuste la primera — la misma razón por la que la cabecera de los dos tableros de
+  leads es un solo `FunnelPageBar`. El componente **no pide ni guarda nada**: recibe los bloques
+  por `v-model` y avisa cuando cambian, así que no se entera de si el horario es propio o ajeno.
+  Tres decisiones de la pantalla. (1) **La lista trae a TODAS las cuentas y no solo a las que ya
+  tienen horario**: la pregunta que trae a alguien acá es «¿a quién le falta?», y una lista que
+  muestra solo a quienes ya lo cargaron es la que no la contesta — quien no tiene nada dice «Sin
+  cargar» con todas las letras, por lo mismo que el «No asignado» de Cobranzas. (2) **Cambiar de
+  persona con cambios sin guardar pregunta antes**: un clic en la lista es un gesto barato y lo que
+  se pierde es una grilla entera pintada a mano. (3) Guardar **recarga la lista**, porque esa lista
+  muestra las horas de cada quien y sin recargarla seguiría diciendo las de antes de guardar.
+  `work_schedule.updated_by` es **quien aprieta el botón y no el dueño del horario**, y sale de la
+  sesión y nunca de un campo del formulario: es lo que permite decir «lo cambió Lucía el 9 de
+  diciembre», que es lo único que contesta por qué una jornada no es la que su dueño recordaba. Es
+  la misma columna y las mismas razones que el autor del alta manual de un lead. El sello de cada
+  persona se resuelve ordenando por fecha y quedándose con la fila más reciente, y **no** con un
+  `GROUP BY` y `MAX()` sobre las dos columnas: el máximo de un nombre es el último alfabéticamente
+  y no el autor del cambio más reciente — hoy da igual porque `replaceForUser()` escribe todas las
+  filas con el mismo sello, pero una consulta que acierta por casualidad es la que miente el día
+  que eso cambie.
 - **La campana del panel también llega al teléfono** (`pushService.js`,
   `deviceTokenService.js`, tabla `device_tokens`, rutas `/api/devices*` y
   `/api/push/*`, y la app Flutter de `mobile/` — ver su README). La campana
