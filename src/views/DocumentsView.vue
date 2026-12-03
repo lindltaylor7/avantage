@@ -29,6 +29,22 @@
             @click="kindFilter = opt.value"
           >{{ opt.label }}</button>
         </div>
+        <!--
+          El estado se elige de una lista y no de pestañas como el tipo: los
+          tipos son dos y fijos, y los estados son tantos como el equipo haya
+          escrito al emitir. Cada opción lleva su conteo para no elegir a
+          ciegas una que devuelve cero.
+        -->
+        <label class="status-field">
+          <span class="status-label">Estado</span>
+          <select v-model="statusFilter" class="form-select status-select">
+            <option value="all">Todos los estados ({{ statusTotal }})</option>
+            <option v-for="option in statusOptions" :key="option.label" :value="option.label">
+              {{ option.label }} ({{ option.count }})
+            </option>
+          </select>
+        </label>
+
         <button type="button" class="btn-secondary" :disabled="loading" @click="load">
           {{ loading ? '↻ Cargando…' : '↻ Actualizar' }}
         </button>
@@ -69,11 +85,9 @@
     />
 
     <div v-else-if="!filtered.length" class="empty-state">
-      <span class="empty-icon">{{ search ? '🔍' : '📭' }}</span>
-      <p class="empty-text">
-        {{ search ? `Sin documentos para "${search}"` : 'Todavía no se ha emitido ningún documento.' }}
-      </p>
-      <button v-if="search" type="button" class="btn-secondary" @click="search = ''">Limpiar búsqueda</button>
+      <span class="empty-icon">{{ isFiltered ? '🔍' : '📭' }}</span>
+      <p class="empty-text">{{ emptyMessage }}</p>
+      <button v-if="isFiltered" type="button" class="btn-secondary" @click="clearFilters">Limpiar filtros</button>
     </div>
 
     <div v-else class="table-wrapper">
@@ -112,7 +126,7 @@
             </td>
             <td class="data-mono">{{ doc.amount != null ? money(doc.amount, doc.currency) : '—' }}</td>
             <td>
-              <span class="pill" :class="statusClass(doc.status)">{{ doc.statusLabel || statusLabel(doc.status) }}</span>
+              <span class="pill" :class="statusClass(doc.status)">{{ displayStatus(doc) }}</span>
             </td>
             <td class="data-mono">{{ formatDateTime(doc.createdAt) }}</td>
             <td class="col-actions">
@@ -164,6 +178,7 @@ const loading = ref(false);
 const errorMsg = ref('');
 const search = ref('');
 const kindFilter = ref('all');
+const statusFilter = ref('all');
 const page = ref(1);
 const opening = ref(null);
 
@@ -190,6 +205,63 @@ async function load() {
   }
 }
 
+/** Los estados que la tabla guarda como clave, traducidos. */
+const STATUS_LABELS = {
+  enviada: 'Enviada',
+  aceptada: 'Aceptada',
+  rechazada: 'Rechazada',
+  borrador: 'Borrador',
+  firmado: 'Firmado',
+  anulado: 'Anulado'
+};
+
+const NO_STATUS = 'Sin estado';
+
+/**
+ * Cómo se llama el estado de este documento EN PANTALLA.
+ *
+ * Es la única cadena que existe para esto: la pinta la columna ESTADO y es
+ * también por la que filtra el desplegable. Si el filtro mirara `doc.status`
+ * y la columna `doc.statusLabel`, el usuario elegiría una cosa y vería otra —
+ * y en cotizaciones son justamente distintas, porque `status_label` es el
+ * texto que se imprime en la oferta ("Aprobada para gestión") y `status` es la
+ * columna de la tabla, que hoy nadie mueve de "enviada".
+ *
+ * Un documento sin ninguno de los dos dice **"Sin estado"** y no un guion: en
+ * un desplegable, una opción llamada "—" no se puede elegir a sabiendas, y en
+ * la columna una celda vacía se lee como "falta cargar algo" (la misma regla
+ * del "No asignado" de Cobranzas).
+ */
+function displayStatus(doc) {
+  return doc.statusLabel || STATUS_LABELS[doc.status] || doc.status || NO_STATUS;
+}
+
+/**
+ * Los estados que de verdad hay, con cuántos documentos tiene cada uno.
+ *
+ * Sale de los documentos cargados y NO de una lista fija, por dos razones:
+ * cotizaciones y contratos tienen vocabularios distintos, y el de las
+ * cotizaciones es texto libre que se escribe al emitirlas, así que ninguna
+ * lista escrita a mano podría cubrirlo — ofrecería estados que no existen y
+ * escondería los que sí. Es el mismo criterio del desplegable de actores del
+ * Reporte de Leads: las opciones salen de los datos.
+ *
+ * Se calcula sobre lo filtrado por TIPO y no sobre todo: estando en
+ * "Contratos", ofrecer "Aprobada para gestión" es ofrecer un filtro que no
+ * devuelve nada.
+ */
+const statusOptions = computed(() => {
+  const conteo = new Map();
+  for (const doc of documents.value) {
+    if (kindFilter.value !== 'all' && doc.kind !== kindFilter.value) continue;
+    const label = displayStatus(doc);
+    conteo.set(label, (conteo.get(label) || 0) + 1);
+  }
+  return [...conteo.entries()]
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'es'));
+});
+
 /** Sin tildes ni mayúsculas, igual que busca el backend. */
 function searchable(value) {
   return String(value || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -199,6 +271,7 @@ const filtered = computed(() => {
   const term = searchable(search.value).trim();
   return documents.value.filter((doc) => {
     if (kindFilter.value !== 'all' && doc.kind !== kindFilter.value) return false;
+    if (statusFilter.value !== 'all' && displayStatus(doc) !== statusFilter.value) return false;
     if (!term) return true;
     return searchable(doc.leadName).includes(term)
       || searchable(doc.extra?.code).includes(term)
@@ -207,11 +280,43 @@ const filtered = computed(() => {
   });
 });
 
+/** Cuántos documentos hay del tipo elegido: el "Todos" del desplegable. */
+const statusTotal = computed(() => statusOptions.value.reduce((suma, option) => suma + option.count, 0));
+
+const isFiltered = computed(() => Boolean(
+  search.value.trim() || kindFilter.value !== 'all' || statusFilter.value !== 'all'
+));
+
+const emptyMessage = computed(() => {
+  if (!isFiltered.value) return 'Todavía no se ha emitido ningún documento.';
+  if (search.value.trim()) return `Sin documentos para "${search.value}" con los filtros puestos.`;
+  return 'Ningún documento coincide con los filtros puestos.';
+});
+
 const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)));
 const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE));
 
 // Al filtrar, la página en la que estaba puede ya no existir.
-watch([search, kindFilter], () => { page.value = 1; });
+watch([search, kindFilter, statusFilter], () => { page.value = 1; });
+
+/*
+ * Cambiar de tipo puede dejar elegido un estado que ahí no existe —"Borrador"
+ * al pasar a Cotizaciones—, y eso sería una tabla vacía con el motivo
+ * escondido dentro de un desplegable. Se suelta el estado en vez de mostrar
+ * cero resultados por una combinación que nadie pidió.
+ */
+watch([kindFilter, statusOptions], () => {
+  if (statusFilter.value === 'all') return;
+  if (!statusOptions.value.some((option) => option.label === statusFilter.value)) {
+    statusFilter.value = 'all';
+  }
+});
+
+function clearFilters() {
+  search.value = '';
+  kindFilter.value = 'all';
+  statusFilter.value = 'all';
+}
 
 function countOf(kind) {
   return documents.value.filter((d) => d.kind === kind).length;
@@ -249,20 +354,9 @@ async function openDocument(doc) {
   }
 }
 
-const STATUS_LABELS = {
-  enviada: 'Enviada',
-  aceptada: 'Aceptada',
-  rechazada: 'Rechazada',
-  borrador: 'Borrador',
-  firmado: 'Firmado',
-  anulado: 'Anulado'
-};
-
-function statusLabel(status) {
-  return STATUS_LABELS[status] || status || '—';
-}
-
 function statusClass(status) {
+  // Sin estado no es una advertencia, es la ausencia del dato: gris y no ámbar.
+  if (!status) return 'pill-neutral';
   if (['aceptada', 'firmado'].includes(status)) return 'pill-success';
   if (['rechazada', 'anulado'].includes(status)) return 'pill-danger';
   if (status === 'borrador') return 'pill-neutral';
@@ -360,6 +454,21 @@ onMounted(load);
 .kind-tab.active {
   background: var(--surface-4);
   color: var(--text-main);
+}
+
+.status-field { display: flex; align-items: center; gap: 0.4rem; }
+
+.status-label {
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.status-select {
+  font-size: 0.8rem;
+  padding: 0.25rem 0.5rem;
+  max-width: 230px;
 }
 
 .kpi-row {
