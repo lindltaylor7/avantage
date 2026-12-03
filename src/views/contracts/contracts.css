@@ -55,3 +55,68 @@
   .ct-layout { grid-template-columns: 1fr; }
   .ct-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------------------
+   FIRMANTES ADICIONALES
+
+   Cada persona que firma además del cliente va en su propia tarjeta y no en
+   una fila de tabla: son cinco campos con sus rótulos, los mismos del cliente
+   principal, y en una tabla de cinco columnas no entran en una pantalla de
+   portátil sin arrastrarla de lado.
+   --------------------------------------------------------------------------- */
+
+.ct-parties-empty {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  background: var(--surface-1);
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
+  padding: 0.7rem 0.9rem;
+  line-height: 1.5;
+}
+
+.ct-party {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 0.7rem 0.9rem 0.2rem;
+  margin-top: 0.6rem;
+  background: var(--bg-card-solid);
+}
+
+.ct-party-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.ct-party-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.ct-party-move { display: flex; gap: 0.25rem; }
+
+.ct-icon-btn {
+  border: 1px solid var(--border-color);
+  background: var(--surface-1);
+  color: var(--text-sub);
+  border-radius: 7px;
+  width: 26px;
+  height: 26px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.ct-icon-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text-main); }
+.ct-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+/* Quitar a alguien del contrato no se ve igual que moverlo de sitio. */
+.ct-icon-btn.is-danger { color: var(--accent-rose); border-color: rgba(200, 85, 50, 0.35); }
+.ct-icon-btn.is-danger:hover { background: rgba(200, 85, 50, 0.1); color: var(--accent-rose); }
+
+.ct-add-party { margin-top: 0.6rem; }

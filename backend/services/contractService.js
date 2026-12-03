@@ -1,5 +1,6 @@
 import { db } from '../db/connection.js';
 import { SETTER_ONLY_STATUSES } from './salesFunnelStage.js';
+import { cleanParties } from './contractParties.js';
 
 export const CONTRACT_STATUSES = ['borrador', 'firmado', 'anulado'];
 
@@ -130,6 +131,15 @@ export class ContractService {
       .orderBy('position')
       .select('id', 'due_date', 'avance');
     contract.deliverables = deliverables.map((row) => ({ ...row, due_date: isoDay(row.due_date) }));
+    /*
+     * Las personas que firman ADEMÁS del cliente principal (ver
+     * `contractParties.js`). El principal sigue en `contracts.client_*`, así
+     * que esta lista son "las demás" y nunca incluye a la primera.
+     */
+    contract.parties = await db('contract_parties')
+      .where({ contract_id: id })
+      .orderBy('position')
+      .select('id', 'position', 'name', 'dni', 'address', 'email', 'phone');
     return withIsoDate(contract);
   }
 
@@ -220,6 +230,11 @@ export class ContractService {
         await trx('contract_deliverables').where({ contract_id: id }).del();
         const rows = cleanDeliverables(data.deliverables).map((d) => ({ ...d, contract_id: id }));
         if (rows.length) await trx('contract_deliverables').insert(rows);
+      }
+      if (Array.isArray(data.parties)) {
+        await trx('contract_parties').where({ contract_id: id }).del();
+        const rows = cleanParties(data.parties).map((party) => ({ ...party, contract_id: id }));
+        if (rows.length) await trx('contract_parties').insert(rows);
       }
       return true;
     });

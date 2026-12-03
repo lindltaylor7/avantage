@@ -48,6 +48,12 @@
             <li><code>{{empresa}}</code> <code>{{ruc}}</code> <code>{{domicilio_empresa}}</code> <code>{{representante}}</code></li>
             <li><code>{{ciudad}}</code> <code>{{fecha}}</code></li>
           </ul>
+          <p><b>Cuando firma más de una persona.</b> Los marcadores de arriba los nombran a todos 
+          («Dany y Juan», «12345678 y 87654321»). Para que cada firmante salga con SU documento y SU 
+          domicilio, usa el marcador de abajo en lugar de los tres sueltos.</p>
+          <ul>
+            <li><code>{{clientes}}</code> — «Dany Pérez, identificado(a) con DNI 12345678, con domicilio en Jr. Uno 123; y Juan Soto, identificado(a) con DNI 87654321». De cada persona dice solo lo que se sabe.</li>
+          </ul>
           <p><b>Tablas que se arman solas.</b> No las escribas a mano: pon el marcador y la tabla sale con lo que esté pactado en el contrato al momento de imprimirlo.</p>
           <ul>
             <li><code>{{cuentas_bancarias}}</code> — las cuentas de abono de la empresa.</li>

@@ -115,6 +115,46 @@
           </div>
         </div>
 
+        <!--
+          Las personas que firman ADEMÁS del cliente. Van después de sus datos
+          y no mezcladas con ellos: la primera fila del contrato es la que
+          llena el funnel desde el lead, y las demás se agregan a mano.
+        -->
+        <h3 class="ct-section-title">
+          Otros firmantes
+          <span class="ct-section-note">— se suman al cliente de arriba, con su propia línea de firma</span>
+        </h3>
+        <div v-if="!parties.length" class="ct-parties-empty">
+          Solo firma <strong>{{ editing.client_name || 'el cliente' }}</strong>. Agrega a alguien si
+          el contrato lo firma más de una persona (dos tesistas, un apoderado).
+        </div>
+        <div v-for="(party, index) in parties" :key="index" class="ct-party">
+          <div class="ct-party-head">
+            <span class="ct-party-tag">Firmante {{ index + 2 }}</span>
+            <div class="ct-party-move">
+              <button type="button" class="ct-icon-btn" :disabled="index === 0" title="Subir" @click="moveParty(index, -1)">↑</button>
+              <button type="button" class="ct-icon-btn" :disabled="index === parties.length - 1" title="Bajar" @click="moveParty(index, 1)">↓</button>
+              <button type="button" class="ct-icon-btn is-danger" title="Quitar" @click="removeParty(index)">✕</button>
+            </div>
+          </div>
+          <div class="ct-grid">
+            <div class="form-group">
+              <label class="form-label">Nombre *</label>
+              <input v-model="party.name" class="form-input" placeholder="Sin nombre no se guarda" />
+            </div>
+            <div class="form-group"><label class="form-label">DNI</label><input v-model="party.dni" class="form-input" /></div>
+            <div class="form-group ct-wide"><label class="form-label">Domicilio</label><input v-model="party.address" class="form-input" /></div>
+            <div class="form-group"><label class="form-label">Correo</label><input v-model="party.email" type="email" class="form-input" /></div>
+            <div class="form-group"><label class="form-label">Teléfono</label><input v-model="party.phone" class="form-input" /></div>
+          </div>
+        </div>
+        <button type="button" class="btn-action-secondary ct-add-party" @click="addParty">➕ Agregar firmante</button>
+        <p class="ct-schedule-note">
+          Cada firmante suma su línea de firma al final del contrato. El texto de apertura los
+          nombra a todos con <code v-pre>{{cliente}}</code>; para que cada uno salga con su DNI y su
+          domicilio, usa <code v-pre>{{clientes}}</code>.
+        </p>
+
         <h3 class="ct-section-title">
           Cronograma de pagos
           <span v-if="!editing.lead_id" class="ct-section-note">— disponible solo en contratos asociados a un cliente del funnel</span>
@@ -190,6 +230,8 @@ const templates = ref([]);
 const editing = ref(null);
 const installments = ref([]);
 const deliverables = ref([]);
+/** Las personas que firman ADEMÁS del cliente principal (ver contractParties.js). */
+const parties = ref([]);
 const savedSnapshot = ref('');
 const search = ref('');
 const newContract = ref({ leadId: route.query.leadId ? Number(route.query.leadId) : '', templateId: '' });
@@ -198,7 +240,13 @@ const isCreating = ref(false);
 const isSaving = ref(false);
 const errorMessage = ref('');
 
-const snapshot = (c) => JSON.stringify([FIELDS.map(([col]) => c[col] ?? ''), stripKeys(c.clauses), schedulePayload()]);
+const snapshot = (c) => JSON.stringify([
+  FIELDS.map(([col]) => c[col] ?? ''),
+  stripKeys(c.clauses),
+  schedulePayload(),
+  deliverablesPayload(),
+  partiesPayload()
+]);
 const isDirty = computed(() => !!editing.value && snapshot(editing.value) !== savedSnapshot.value);
 
 const totalNumber = computed(() => {
@@ -229,6 +277,42 @@ function deliverablesPayload() {
     dueDate: row.dueDate || null,
     avance: row.avance || ''
   }));
+}
+
+/**
+ * Los firmantes adicionales se reemplazan enteros en cada guardado, como las
+ * entregas: el orden de la lista es el orden en que se imprimen sus firmas, y
+ * el backend descarta las filas sin nombre (`cleanParties()`).
+ */
+function partiesPayload() {
+  return parties.value.map((row) => ({
+    name: row.name || '',
+    dni: row.dni || null,
+    address: row.address || null,
+    email: row.email || null,
+    phone: row.phone || null
+  }));
+}
+
+function addParty() {
+  parties.value.push({ name: '', dni: '', address: '', email: '', phone: '' });
+}
+
+function removeParty(index) {
+  // Se pregunta solo si hay algo escrito: confirmar para borrar una fila vacía
+  // recién agregada es un diálogo que se aprende a cerrar sin leer.
+  const party = parties.value[index];
+  const tieneDatos = [party.name, party.dni, party.address, party.email, party.phone].some((v) => String(v || '').trim());
+  if (tieneDatos && !confirm(`¿Quitar a ${party.name || 'este firmante'} del contrato?`)) return;
+  parties.value.splice(index, 1);
+}
+
+function moveParty(index, delta) {
+  const destino = index + delta;
+  if (destino < 0 || destino >= parties.value.length) return;
+  const copia = [...parties.value];
+  [copia[index], copia[destino]] = [copia[destino], copia[index]];
+  parties.value = copia;
 }
 
 const filteredContracts = computed(() => {
@@ -265,6 +349,13 @@ function load(contract) {
   deliverables.value = (contract.deliverables || []).map((row) => ({
     dueDate: (row.due_date || '').slice(0, 10),
     avance: row.avance || ''
+  }));
+  parties.value = (contract.parties || []).map((row) => ({
+    name: row.name || '',
+    dni: row.dni || '',
+    address: row.address || '',
+    email: row.email || '',
+    phone: row.phone || ''
   }));
   savedSnapshot.value = snapshot(editing.value);
 }
@@ -306,6 +397,7 @@ async function save() {
     payload.clauses = stripKeys(editing.value.clauses);
     if (editing.value.lead_id) payload.installments = schedulePayload();
     payload.deliverables = deliverablesPayload();
+    payload.parties = partiesPayload();
     load(await request(`/api/contracts/${editing.value.id}`, { method: 'PUT', body: JSON.stringify(payload) }));
     await refreshList();
     return true;

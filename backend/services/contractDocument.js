@@ -8,6 +8,7 @@
  * contrato ocupa varias páginas: los márgenes van en `@page` para que el
  * texto fluya página a página con el mismo margen en cada una.
  */
+import { allClientParties, joinField, partiesSentence } from './contractParties.js';
 import { COMPANY, PAYMENT_METHODS, agMarkPaths, esc } from './quotationDocument.js';
 import { readFileSync } from 'fs';
 
@@ -180,11 +181,28 @@ export function contractPlaceholders(contract) {
     // la cotización, el comprobante y la base de conocimiento del bot.
     domicilio_empresa: COMPANY.address,
     representante: contract.representative_name || (LESSOR_SIGNATURE ? LESSOR_SIGNER : null),
-    cliente: contract.client_name,
-    dni: contract.client_dni,
-    domicilio: contract.client_address,
-    correo: contract.client_email,
-    telefono: contract.client_phone,
+    /*
+     * Los datos del cliente unen a TODAS las personas que firman de ese
+     * lado ("Dany y Juan", "12345678 y 87654321") y no solo al principal.
+     *
+     * Con un solo firmante —todos los contratos emitidos hasta hoy, porque
+     * `contract_parties` nace vacía— `joinField()` devuelve exactamente el
+     * mismo valor de antes, así que ningún documento ya hecho cambia. Y el
+     * día que alguien agregue a una segunda persona, el texto de apertura
+     * la nombra sin tener que editar la plantilla, que es justamente lo que
+     * se olvidaba de hacer a mano.
+     *
+     * Para una comparecencia bien escrita —cada persona con SU documento y
+     * SU domicilio— está `{{clientes}}`: unir los campos por separado
+     * alcanza para una frase corta, pero con tres firmantes ya no se sabe
+     * qué DNI es de quién.
+     */
+    cliente: joinField(contract, 'name'),
+    dni: joinField(contract, 'dni'),
+    domicilio: joinField(contract, 'address'),
+    correo: joinField(contract, 'email'),
+    telefono: joinField(contract, 'phone'),
+    clientes: partiesSentence(contract),
     servicio: contract.service_description,
     monto: formatAmountLegal(contract.total_amount, contract.currency),
     ciudad: contract.city,
@@ -365,6 +383,21 @@ export function buildContractDocument(contract) {
     ? `RUC ${esc(COMPANY.ruc)}`
     : `${esc(COMPANY.legalName)}<br>RUC ${esc(COMPANY.ruc)}<br>${esc(contract.representative_name || 'Representante legal')}`;
 
+  /*
+   * Una línea de firma por cada persona que firma del lado del cliente.
+   *
+   * Con un solo firmante sale exactamente el bloque de siempre. Con dos o
+   * más, cada uno tiene DÓNDE firmar: sin esto el segundo quedaba sin línea
+   * y se agregaba a mano sobre el papel impreso, que es como se pierde.
+   *
+   * El rótulo se numera solo cuando hay más de uno ("EL CLIENTE 1"): con uno
+   * solo, un "1" al lado no distingue nada y convierte en raro un documento
+   * que no cambió.
+   */
+  const clientParties = allClientParties(contract);
+  const clientSignatures = clientParties.map((party, i) => `
+        <div class="c-sign"><div class="c-sign-area"></div><i></i><b>EL CLIENTE${clientParties.length > 1 ? ` ${i + 1}` : ''}</b>${esc(party.name || BLANK)}<br>DNI ${esc(party.dni || BLANK)}</div>`).join('');
+
   const clauses = (contract.clauses || []).map((clause, i) => `
     <section class="c-clause">
       <h3><span>CLÁUSULA ${clauseOrdinal(i + 1)}:</span> ${esc(clauseHeadingTitle(clause.title))}</h3>
@@ -418,6 +451,11 @@ export function buildContractDocument(contract) {
   .c-signoff { break-inside: avoid; }
 
   .c-signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 28mm; margin-top: 10mm; break-inside: avoid; }
+  /* Con tres o más firmantes las columnas se achican en vez de dejar una
+     firma suelta en una segunda fila: en A4 entran tres de 48mm. */
+  .c-signatures.is-many { grid-template-columns: repeat(3, 1fr); gap: 10mm; }
+  .c-signatures.is-many .c-sign { font-size: 8.5pt; }
+  .c-signatures.is-many .c-sign-area { height: 24mm; }
   .c-sign { text-align: center; font-size: 9.5pt; }
   /* Mismo alto en ambas columnas para que las líneas de firma queden alineadas. */
   .c-sign-area { height: 30mm; display: flex; align-items: flex-end; justify-content: center; }
@@ -473,9 +511,9 @@ export function buildContractDocument(contract) {
     ${clauses}
     <div class="c-signoff">
       ${contract.closing ? `<div class="c-closing">${paragraphs(contract.closing, values, contract)}</div>` : ''}
-      <div class="c-signatures">
+      <div class="c-signatures${clientParties.length > 1 ? ' is-many' : ''}">
         <div class="c-sign"><div class="c-sign-area">${showSignature ? `<img src="${LESSOR_SIGNATURE}" alt="Firma y sello de EL LOCADOR">` : ''}</div><i></i><b>EL LOCADOR</b>${lessorCaption}</div>
-        <div class="c-sign"><div class="c-sign-area"></div><i></i><b>EL CLIENTE</b>${esc(contract.client_name || BLANK)}<br>DNI ${esc(contract.client_dni || BLANK)}</div>
+${clientSignatures}
       </div>
     </div>
   </div>

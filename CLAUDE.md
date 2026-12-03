@@ -635,6 +635,41 @@ antes de tocar el arranque de producción.
   cotización y no solo al pie: es el dato con el que el cliente comprueba que la empresa existe, y
   al pie llega recén después de haber leído el precio. Los cuatro los guarda
   `__tests__/documentBrandData.test.js`, porque están escritos en el HTML y no en una tabla.
+- **Un contrato lo pueden firmar varias personas** (`contract_parties`,
+  `backend/services/contractParties.js` con test, el bloque «Otros firmantes» de `ContractsTab.vue`).
+  Hay contratos que firman dos tesistas que trabajan juntos, o el asesorado y su apoderado, y hasta
+  el 03/12/2026 el contrato tenía un solo juego de datos: el segundo firmante no figuraba en la
+  comparecencia ni tenía dónde firmar — se agregaba a mano sobre el papel impreso, que es como se
+  pierde.
+  **El cliente principal sigue en `contracts.client_*` y no se mudó**, y es la decisión que ordena
+  todo lo demás: de esas cinco columnas cuelgan los marcadores del documento, el bloque de firmas,
+  el nombre que muestra el módulo de Documentos y el `client_name` del que tira
+  `normalizeContract()` cuando un contrato no tiene lead. Mudarlas sería reescribir todo eso para
+  ganar simetría, y de paso tocar contratos ya emitidos. La tabla guarda **a los demás**, y
+  `allClientParties()` devuelve la lista completa para que ningún otro sitio tenga que saber de la
+  asimetría. Es tabla y no un JSON en `contracts` por lo mismo que las cláusulas y las entregas: son
+  filas, se ordenan, se agregan y se quitan — y `position` es el orden en que se imprimen las firmas.
+  **Una parte sin nombre no se guarda** (`cleanParties()`): un DNI o un domicilio sueltos no
+  identifican a nadie y no se pueden poner sobre una línea de firma, la misma regla por la que una
+  entrega sin descripción no entra en el cronograma. Lo demás es opcional a propósito — al redactar
+  se sabe a quién se suma antes que su documento— y lo que falte se imprime como una línea para
+  llenar a mano, igual que ya hacía el cliente principal.
+  En el documento son **dos cosas**. (1) Los marcadores `{{cliente}}`, `{{dni}}`, `{{domicilio}}`,
+  `{{correo}}` y `{{telefono}}` pasan a unir a TODAS las personas («Dany y Juan», «12345678 y
+  87654321»), y con un solo firmante `joinField()` devuelve exactamente el valor de antes: como
+  `contract_parties` nace vacía, **ningún contrato ya emitido cambia**, y el día que alguien agregue
+  a una segunda persona el texto de apertura la nombra sin tener que editar la plantilla, que es
+  justamente lo que se olvidaba de hacer a mano. Lo vacío se descarta al unir (`joinEs()`): con dos
+  firmantes y un solo DNI cargado, «12345678 y » es peor que «12345678». (2) Para una comparecencia
+  bien escrita está `{{clientes}}` (`partiesSentence()`), que enumera persona por persona con SU
+  documento y SU domicilio, separadas por punto y coma porque dentro de cada una ya hay comas, y
+  diciendo **solo lo que se sabe** de cada una: sin DNI se omite el inciso en vez de afirmar un dato
+  en blanco. El modelo de contrato que viene cargado sigue usando los marcadores sueltos — cambiarlo
+  es una decisión de redacción legal y se hace desde «TIPOS DE CONTRATO», no desde una migración.
+  El **bloque de firmas lleva una línea por persona**, y el rótulo se numera solo cuando hay más de
+  una («EL CLIENTE 1»): con una sola, un «1» al lado no distingue nada y vuelve raro un documento
+  que no cambió. Con tres o más firmas las columnas se achican (`.c-signatures.is-many`) en vez de
+  dejar una suelta en una segunda fila, que es donde menos papel sobra.
 - La **celda de comprobantes del libro de Finanzas** es `ReceiptCell.vue`, compartida por INGRESOS,
   el Libro Diario, las dos filas de Salarios (el acuerdo y sus pagos) y Comisiones. Estaba copiada
   **cuatro veces**, idéntica hasta el último atributo, así que arreglar la miniatura en una dejaba
