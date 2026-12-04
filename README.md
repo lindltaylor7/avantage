@@ -115,6 +115,21 @@ adelante) desde **hPanel → Avanzado → Node.js**. Pasos:
   probablemente ya te está pasando esto.
 - Cada despliegue nuevo de código requiere repetir `npm install` y `npm run build` (y
   `npm run migrate` si hay migraciones nuevas) antes de reiniciar la app.
+- **`mysql2` se mantiene en la última** (3.26.1 desde el 03/12/2026, antes 3.23.2). A diferencia de
+  `nodemailer` y `esbuild`, este no tiene nada que ver con la versión de Node: declara
+  `engines: node >= 8.0` y `knex` no le pone ningún rango, así que subirlo es gratis. Cierra tres
+  avisos, y el que importa es **GHSA-f763-mv98-7rv9**: con el servidor en modo
+  `NO_BACKSLASH_ESCAPES`, el escapado de `?` que hace el driver deja de proteger, o sea inyección
+  SQL por el camino por el que pasa TODO el panel (knex siempre usa marcadores). Hoy el servidor no
+  está en ese modo —`select @@sql_mode` devuelve
+  `IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION`—, pero el modo se puede fijar
+  por sesión o cambiar en el servidor sin tocar esta app, así que no es una defensa que valga la
+  pena conservar. Los otros dos son del handshake (GHSA-cc6q-ch5m-cffx, un servidor MySQL
+  suplantado recupera la contraseña en claro pidiendo su propia clave RSA; GHSA-mccj-fxgw-vqw2, un
+  `'false'` como texto activaba el plugin de contraseña en claro).
+  Comprobado contra la base real después de subirlo: conexión, `DATE`/`DATETIME` siguen llegando
+  como `Date`, `DECIMAL` sigue llegando como texto (que es lo que asume el código de dinero),
+  escapado de comillas y acentos, e `insert` + `select` + `rollback` dentro de una transacción.
 - **Por qué `nodemailer` está fijado en `^9` y no en la última**: nodemailer 10 exige Node >= 20
   en su campo `engines`. El Node del hosting compartido no siempre es esa versión, así que la
   rama 9 es lo más alto que se puede subir sin arriesgar el arranque en producción.
@@ -144,6 +159,19 @@ adelante) desde **hPanel → Avanzado → Node.js**. Pasos:
   cifra que publica un aviso es el piso de ESE aviso y no del paquete, así que subir al número que
   dice el primero de la lista deja los otros once abiertos y el escáner vuelve a marcar en verde
   oscuro lo que no se arregló. `npm audit fix --force` propone hoy la 10.6.1, que también sirve.
+
+  **Actualización del 03/12/2026: trece avisos y el piso volvió a moverse, ahora a `10.6.3`.**
+  Se sumó GHSA-w5r8-mmxv-957g (`attachDataUrls` empuja las imágenes convertidas a la lista de
+  adjuntos compartida por defecto, así que se filtran a los correos siguientes). **Ese no
+  aplica**: `emailService.js` no usa `attachDataUrls` —los adjuntos van por `path`/`content` con
+  `cid`— y tampoco firma con DKIM, así que CVE-2026-110871 (el O(n²) del desdoblado de cabeceras
+  DKIM) tampoco. Los dos alcanzables siguen siendo los mismos de septiembre, los de
+  `addressparser` sobre direcciones que salen del lead. La versión mínima que limpia los trece ya
+  no es la 10.1.4 sino la **10.6.3**, que es también lo que propone hoy `npm audit fix --force`.
+  Confirmado el 03/12/2026: **todas** las versiones de la rama 10 publicadas hasta hoy
+  (10.0.2, 10.0.5, 10.0.6, 10.0.9, 10.0.10, 10.0.13, 10.1.4, 10.2.0, 10.6.3) declaran
+  `engines: node >= 20.0.0`, y `9.1.1` sigue siendo la última 9.x. No hay ninguna combinación que
+  cierre los avisos sin subir el Node del hosting, que el 03/12/2026 sigue en **18**.
 - **Por qué `esbuild` se queda en 0.25.x pese al aviso de seguridad**: el escáner de dependencias
   marca `esbuild@0.25.12` (GHSA-gv7w-rqvm-qjhr, "actualiza a 0.28.1"). Ese aviso **está retirado
   por GitHub** —dice textualmente que el paquete afectado se identificó mal— y describe un fallo
