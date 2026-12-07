@@ -228,11 +228,27 @@ export class UserService {
   /**
    * Listado ligero de usuarios internos para asignar líder/colaboradores a un
    * proyecto (no requiere permiso de gestión de roles, a diferencia de listUsers).
+   *
+   * Viaja el **nombre del rol** porque de él depende a quién se le ofrece
+   * llevar un proyecto académico (`worksProjects()` en `src/data/projectRoles.js`):
+   * ese trabajo lo hace el equipo operativo, y «ser del equipo operativo» no es
+   * un permiso del panel —`projects.view` lo tiene también quien administra y
+   * quien solo mira—, así que la pregunta se hace por el nombre, igual que la
+   * de quién trabaja leads. Es el mismo dato que ya publica
+   * `listCommercialTeam()` y con el mismo alias, para que las dos listas se
+   * puedan filtrar con la misma función.
+   *
+   * El join es `leftJoin` a propósito: `users.role_id` admite nulos, y una
+   * cuenta sin rol tiene que seguir apareciendo en el directorio —hoy sale en
+   * los desplegables y dejarla fuera sería quitarle el líder a un proyecto que
+   * ya lo tiene—.
    */
   async listDirectory() {
     const usuarios = await db('users')
-      .select('id', 'name', 'email', 'avatar_filename')
-      .orderBy('name', 'asc');
+      .leftJoin('roles', 'roles.id', 'users.role_id')
+      .select('users.id', 'users.name', 'users.email', 'users.role_id',
+        'roles.name as role_name', 'users.avatar_filename')
+      .orderBy('users.name', 'asc');
     return usuarios.map(({ avatar_filename: avatarFilename, ...usuario }) => ({
       ...usuario,
       avatar_url: avatarUrlFor(avatarFilename)

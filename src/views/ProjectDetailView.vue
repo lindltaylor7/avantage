@@ -66,8 +66,12 @@
             <label class="form-label">🧭 Líder del Proyecto</label>
             <select :value="project.leader_id || ''" class="form-select" :disabled="isLocked" @change="saveLeader($event.target.value)">
               <option value="">Sin asignar</option>
-              <option v-for="member in teamDirectory" :key="member.id" :value="member.id">{{ member.name }}</option>
+              <option v-for="member in leaderOptions" :key="member.id" :value="member.id">{{ member.name }}</option>
             </select>
+            <!-- Quién aparece en la lista depende del tipo de proyecto, y se
+                 dice: un desplegable que ofrece tres personas de doce sin
+                 explicar por qué se lee como que faltan usuarios. -->
+            <p class="form-hint pd-team-note">{{ assignableNote }}</p>
           </div>
         </div>
 
@@ -84,7 +88,11 @@
           </div>
           <div style="display: flex; gap: 0.5rem;">
             <select v-model="collaboratorToAdd" class="form-select" :disabled="isLocked">
-              <option value="" disabled>Selecciona un colaborador para agregar</option>
+              <option value="" disabled>
+                {{ availableCollaborators.length > 0
+                  ? 'Selecciona un colaborador para agregar'
+                  : 'No queda nadie por agregar' }}
+              </option>
               <option v-for="member in availableCollaborators" :key="member.id" :value="member.id">{{ member.name }}</option>
             </select>
             <button class="btn-secondary" style="white-space: nowrap;" :disabled="!collaboratorToAdd || isLocked" @click="addCollaborator">Agregar</button>
@@ -515,6 +523,7 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { apiFetch } from '../apiClient.js';
 import { PROJECT_TYPE_META, projectTypeOf } from '../projectType.js';
+import { projectAssignees, projectAssigneesIsFallback } from '../data/projectRoles.js';
 
 const props = defineProps({ id: { type: String, required: true } });
 
@@ -566,7 +575,8 @@ const isLocked = computed(() => Boolean(project.value?.is_locked));
  * columna cruda: una fila anterior a ella la tiene en NULL y se lee como
  * académica, que es lo que de hecho era.
  */
-const typeMeta = computed(() => PROJECT_TYPE_META[projectTypeOf(project.value)]);
+const projectType = computed(() => projectTypeOf(project.value));
+const typeMeta = computed(() => PROJECT_TYPE_META[projectType.value]);
 
 /** Atajo para que el responsable del proyecto adjunte el voucher del primer pago. */
 async function uploadVoucher(event) {
@@ -639,9 +649,58 @@ const tasksByColumn = computed(() => {
 const completedCount = computed(() => tasks.value.filter(t => t.status === 'completado').length);
 const progressPercentage = computed(() => tasks.value.length === 0 ? 0 : Math.round((completedCount.value / tasks.value.length) * 100));
 
+/**
+ * A quién se le puede ofrecer el proyecto: el equipo operativo si es académico,
+ * todo el panel si es empresarial (ver `src/data/projectRoles.js`).
+ *
+ * El líder y los colaboradores salen de la MISMA lista: son el mismo trabajo
+ * repartido, y con dos listas el día que cambie la regla una pantalla ofrecería
+ * a alguien que la otra no.
+ */
+const assignableTeam = computed(() => projectAssignees(teamDirectory.value, projectType.value));
+
+/** ¿Se está ofreciendo el panel entero porque ningún rol se llama operativo? */
+const assignableIsFallback = computed(
+  () => projectAssigneesIsFallback(teamDirectory.value, projectType.value)
+);
+
+/**
+ * El líder ya guardado se ofrece SIEMPRE, aunque su rol no sea operativo.
+ *
+ * Esto acota lo que se ofrece y no lo que es válido: hay proyectos con un líder
+ * de otro rol puesto antes de que la regla existiera, y sin esto el desplegable
+ * se mostraría en "Sin asignar" —diciendo que el proyecto no tiene líder cuando
+ * sí lo tiene— y bastaría guardar cualquier otro campo para perderlo.
+ */
+const leaderOptions = computed(() => {
+  const opciones = assignableTeam.value;
+  const leaderId = project.value?.leader_id;
+  if (!leaderId || opciones.some((m) => m.id === leaderId)) return opciones;
+  const actual = teamDirectory.value.find((m) => m.id === leaderId);
+  return actual ? [actual, ...opciones] : opciones;
+});
+
 const availableCollaborators = computed(() => {
   const collaboratorIds = new Set((project.value?.collaborators || []).map(c => c.id));
-  return teamDirectory.value.filter(member => !collaboratorIds.has(member.id));
+  return assignableTeam.value.filter(member => !collaboratorIds.has(member.id));
+});
+
+/**
+ * Por qué la lista tiene a quien tiene. Las tres respuestas son distintas y se
+ * arreglan distinto: un empresarial ofrece a todos, un académico ofrece al
+ * equipo operativo, y un académico SIN ningún rol operativo ofrece a todos
+ * porque la alternativa es un desplegable vacío — eso último hay que decirlo,
+ * o parece que el filtro no está puesto.
+ */
+const assignableNote = computed(() => {
+  if (projectType.value !== 'academico') {
+    return 'Un proyecto empresarial lo puede llevar cualquier cuenta del panel.';
+  }
+  if (assignableIsFallback.value) {
+    return 'Se muestran todas las cuentas: ningún perfil del panel se llama "Operativo". '
+      + 'Crea ese perfil en Roles y Permisos para que la lista ofrezca solo al equipo operativo.';
+  }
+  return 'Un proyecto académico lo lleva el equipo operativo: solo se muestran los perfiles operativos.';
 });
 
 const isOverdue = computed(() => {
@@ -1184,6 +1243,11 @@ onMounted(() => {
 }
 :root[data-theme="dark"] .pd-type-pill.is-olive { color: #7C9A2E; }
 :root[data-theme="dark"] .pd-type-pill.is-blue { color: #4A88DA; }
+
+/* Por qué la lista de líder/colaboradores tiene a quien tiene. Va debajo del
+   desplegable y no en un `title`: lo que hay que entender es por qué faltan
+   personas, y eso no se descubre pasando el mouse por encima. */
+.pd-team-note { margin: 0.4rem 0 0; }
 
 /* ------------------------------------------------- Plantillas de tareas */
 .template-suggestion {

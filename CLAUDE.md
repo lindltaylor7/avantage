@@ -253,6 +253,35 @@ antes de tocar el arranque de producción.
   como académico algo que vino mal escrito es afirmar un dato que nadie dijo. De ahí las tres
   respuestas de `normalizeProjectType()` —`null` «no vino», `undefined` «no es del catálogo», o la
   clave—, el mismo reparto que `normalizeLossReason()`.
+  **A quién se le ofrece LLEVAR el proyecto depende del tipo** (`src/data/projectRoles.js`,
+  `worksProjects()` / `projectAssignees()`, con test; los desplegables de Líder y Colaboradores de
+  `ProjectDetailView.vue`): un proyecto **académico** lo lleva el equipo operativo —los que asesoran
+  la tesis— y uno **empresarial** cualquiera, porque ahí no hay una especialidad académica que
+  exigir y recortar sería inventar una regla que nadie pidió. El desplegable ofrecía TODAS las
+  cuentas del panel, así que elegir por error a alguien de ventas o de marketing dejaba el proyecto
+  a nombre de quien nunca lo iba a trabajar.
+  Se decide por el **nombre del rol** y no por el permiso, exactamente como `worksLeads()`: no hay
+  ningún permiso que signifique «es del equipo operativo» —`projects.view` lo tienen también los
+  administradores, que lo tienen por tenerlos todos, y cualquiera a quien se le haya dado para
+  mirar—, así que preguntar por el permiso devuelve la lista entera, que es el problema. Las raíces
+  (`PROJECT_ROLE_WORDS`: `operativ`, `operacion`) se buscan palabra por palabra y por su comienzo,
+  así que «Asesor Operativo», «Equipo Operativo» y «Jefe de Operaciones» entran solos el día que el
+  equipo los cree; «Cooperativa» no. **«Asesor» a secas queda fuera a propósito**: en este panel
+  también se le llama asesor al closer (su calendario, su disponibilidad, su Meet), así que
+  incluirla devolvería al desplegable justo a la gente de ventas que esto viene a sacar.
+  Tres cuidados. (1) Esto acota lo que se **ofrece**, no lo que es válido: `updateLeader()` y
+  `addCollaborator()` siguen aceptando a cualquier usuario, así que los proyectos que ya están a
+  nombre de alguien de otro rol siguen como están — y por eso el **líder ya guardado se ofrece
+  siempre** (`leaderOptions`), porque sacarlo de la lista dejaría el desplegable en «Sin asignar»
+  diciendo que el proyecto no tiene líder cuando sí lo tiene. (2) Si NINGÚN rol del panel se llama
+  de forma operativa se ofrece el directorio completo y **la pantalla lo dice**, igual que
+  `assignableTeam` en `commercialTeam.js`: sin ese respaldo la lista quedaría vacía y no se podría
+  asignar líder a ningún proyecto académico, y no fallaría nada — el desplegable estaría vacío y ya.
+  (3) El líder y los colaboradores salen de la **misma** lista: son el mismo trabajo repartido, y
+  con dos listas el día que cambie la regla una pantalla ofrecería a alguien que la otra no. Por
+  esto `listDirectory()` publica el `role_name` con el mismo alias que `listCommercialTeam()`, y su
+  join es `leftJoin` porque `users.role_id` admite nulos y una cuenta sin rol tiene que seguir
+  apareciendo.
   **El proyecto que nace de una venta ganada es siempre académico**: el embudo entero —el
   evaluador, el bot, la carrera y la universidad del lead— es de asesoría de tesis y el lead no
   tiene dónde declarar otra cosa. Se escribe explícito en `createProjectFromLead()` aunque la
