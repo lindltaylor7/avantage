@@ -93,6 +93,108 @@
         </article>
       </section>
 
+      <!-- ===================== EFECTIVIDAD ===================== -->
+      <h3 class="sr-section-title">Efectividad de los setters</h3>
+      <section class="sr-grid">
+        <article class="sr-card sr-card-wide">
+          <header class="sr-card-head sr-card-head-flex">
+            <div>
+              <h4>Puntaje de efectividad (0 a 100)</h4>
+              <p>
+                Mide solo el trabajo del setter —contactar, contestar rápido, calificar, conseguir la
+                reunión, que la reunión ocurra y no dejar enfriar la cartera— con lo que ya está
+                registrado en cada lead. El cierre no entra: es del closer. Lo que nadie registró no
+                cuenta en contra. Toca una cifra para ver los leads que la forman.
+              </p>
+            </div>
+            <div class="sr-eff-team">
+              <span class="sr-kpi-label">Equipo</span>
+              <span class="sr-eff-score">{{ scoreText(eff.team.score) }}</span>
+              <span v-if="effDelta" class="sr-kpi-delta" :class="`is-${effDelta.tone}`">
+                <span aria-hidden="true">{{ effDelta.arrow }}</span> {{ effDelta.text }}
+                <span class="sr-kpi-prev">vs. {{ scoreText(eff.previous.score) }}</span>
+              </span>
+            </div>
+          </header>
+
+          <div v-if="report.setters.length === 0" class="sr-empty">Sin setters con leads en el período.</div>
+          <div v-else class="sr-table-wrap">
+            <table class="sr-table sr-eff-table">
+              <thead>
+                <tr>
+                  <th>Setter</th>
+                  <th>Puntaje</th>
+                  <th v-for="c in eff.model.components" :key="c.key" class="num" :title="c.question">
+                    {{ c.label }}<span class="sr-sub">peso {{ c.weight }}</span>
+                  </th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="s in effRows" :key="s.id">
+                  <td>
+                    <div class="sr-person">
+                      <span class="sr-avatar" :style="{ background: avatarColor(s.name) }">{{ initials(s.name) }}</span>
+                      <span>{{ s.name }}<span class="sr-sub">{{ s.leads }} lead{{ s.leads === 1 ? '' : 's' }}</span></span>
+                    </div>
+                  </td>
+                  <td class="sr-eff-score-cell">
+                    <div class="sr-eff-bar" :title="scoreTitle(s.effectiveness)">
+                      <span :style="{ width: `${s.effectiveness.score || 0}%` }"></span>
+                    </div>
+                    <strong>{{ scoreText(s.effectiveness.score) }}</strong>
+                    <span v-if="s.effectiveness.lowSample" class="sr-sub">⚠️ pocos leads</span>
+                    <span v-else-if="s.effectiveness.weightCovered < s.effectiveness.totalWeight" class="sr-sub">
+                      mide {{ s.effectiveness.weightCovered }} de {{ s.effectiveness.totalWeight }}
+                    </span>
+                  </td>
+                  <td v-for="c in s.effectiveness.components" :key="c.key" class="num">
+                    <button
+                      type="button"
+                      class="sr-eff-cell"
+                      :disabled="!c.denominator && !c.excluded"
+                      :title="`Ver los leads de ${componentLabel(c.key)}`"
+                      @click="openTrace(s, c.key)"
+                    >
+                      <strong>{{ pct(c.rate) }}</strong>
+                      <span class="sr-sub">{{ c.numerator }} de {{ c.denominator }}</span>
+                    </button>
+                  </td>
+                  <td>
+                    <button type="button" class="btn-action-ghost sr-eff-trace-btn" @click="openTrace(s, null)">
+                      🔎 Trazabilidad
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <details class="sr-eff-model">
+            <summary>🧮 Cómo se calcula</summary>
+            <p>
+              Cada componente le da a cada lead un veredicto: <strong>a favor</strong>,
+              <strong>en contra</strong> o <strong>fuera</strong> (no entra en el denominador, con su
+              motivo). La tasa es «a favor ÷ (a favor + en contra)» y el puntaje es el promedio de las
+              tasas ponderado por su peso. Un componente sin ningún lead que medir no participa y su peso
+              se reparte entre los demás. Con menos de {{ eff.model.minSample }} leads el puntaje se marca:
+              un solo lead lo mueve demasiado.
+            </p>
+            <table class="sr-table">
+              <thead><tr><th>Componente</th><th class="num">Peso</th><th>Fórmula</th><th>De dónde sale</th></tr></thead>
+              <tbody>
+                <tr v-for="c in eff.model.components" :key="c.key">
+                  <td><strong>{{ c.label }}</strong><span class="sr-sub">{{ c.question }}</span></td>
+                  <td class="num">{{ c.weight }}</td>
+                  <td>{{ c.formula }}</td>
+                  <td><code>{{ c.source }}</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </details>
+        </article>
+      </section>
+
       <!-- ===================== CADA SETTER ===================== -->
       <h3 class="sr-section-title">Cada setter en el período</h3>
 
@@ -481,11 +583,131 @@
       title="Armando el reporte de setters…"
       subtitle="Analizando leads atribuidos, reuniones agendadas y tiempos de primera respuesta."
     />
+
+    <!-- Trazabilidad de la efectividad: los leads que forman cada cifra -->
+    <div v-if="trace.open" class="modal-overlay">
+      <div class="modal-content sr-trace-modal" role="dialog" aria-modal="true" aria-labelledby="sr-trace-title">
+        <header class="modal-header">
+          <div>
+            <h3 id="sr-trace-title" class="modal-title">
+              <span class="heading-icon" aria-hidden="true">🔎</span>
+              Trazabilidad · {{ trace.data?.setter.name || trace.setterName }}
+            </h3>
+            <p v-if="trace.data" class="sr-trace-sub">
+              {{ periodLabel(trace.data.period.months) }} · puntaje
+              <strong>{{ scoreText(trace.data.effectiveness.score) }}</strong>
+              · {{ trace.data.leads.length }} lead{{ trace.data.leads.length === 1 ? '' : 's' }}
+            </p>
+          </div>
+          <button type="button" class="modal-close-btn" title="Cerrar" aria-label="Cerrar" @click="closeTrace">✕</button>
+        </header>
+        <div class="modal-body">
+          <div v-if="trace.loading" class="sr-empty">Cargando los leads…</div>
+          <div v-else-if="trace.error" class="sr-error" role="alert">{{ trace.error }}</div>
+          <template v-else-if="trace.data">
+            <div class="sr-trace-chips" role="group" aria-label="Componente">
+              <button
+                type="button"
+                class="sr-focus-chip"
+                :class="{ 'is-active': !trace.component }"
+                @click="trace.component = null; trace.result = ''"
+              >Todos</button>
+              <button
+                v-for="c in trace.data.effectiveness.components"
+                :key="c.key"
+                type="button"
+                class="sr-focus-chip"
+                :class="{ 'is-active': trace.component === c.key }"
+                @click="trace.component = c.key; trace.result = ''"
+              >{{ componentLabel(c.key) }} · {{ pct(c.rate) }}</button>
+            </div>
+
+            <div v-if="traceComponent" class="sr-trace-explain">
+              <p>
+                <strong>{{ traceComponentModel.label }}:</strong> {{ traceComponentModel.formula }}
+                = <strong>{{ traceComponent.numerator }} ÷ {{ traceComponent.denominator }}</strong>
+                = <strong>{{ pct(traceComponent.rate) }}</strong>
+                <template v-if="traceComponent.points !== null">
+                  → aporta {{ String(traceComponent.points).replace('.', ',') }} puntos
+                </template>.
+                Sale de <code>{{ traceComponentModel.source }}</code>.
+              </p>
+              <div class="sr-trace-results" role="group" aria-label="Veredicto">
+                <button
+                  v-for="r in RESULT_FILTERS"
+                  :key="r.key"
+                  type="button"
+                  class="sr-focus-chip"
+                  :class="{ 'is-active': trace.result === r.key }"
+                  @click="trace.result = r.key"
+                >{{ r.label }} ({{ traceCount(r.key) }})</button>
+              </div>
+            </div>
+
+            <div v-if="traceRows.length === 0" class="sr-empty">Ningún lead con ese veredicto.</div>
+            <div v-else class="sr-table-wrap">
+              <table class="sr-table sr-trace-table">
+                <thead>
+                  <tr>
+                    <th>Lead</th>
+                    <th>Etapa actual</th>
+                    <th>Entró</th>
+                    <template v-if="traceComponent">
+                      <th>Veredicto</th>
+                      <th>Motivo</th>
+                    </template>
+                    <template v-else>
+                      <th v-for="c in trace.data.model.components" :key="c.key" class="sr-trace-mark-head" :title="c.question">
+                        {{ c.label }}
+                      </th>
+                    </template>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in traceRows" :key="row.id">
+                    <td>
+                      <router-link v-if="canOpenBoard(row)" :to="leadFunnelLink(row)" class="sr-trace-lead">
+                        {{ row.full_name || 'Lead sin nombre' }}
+                      </router-link>
+                      <span v-else>{{ row.full_name || 'Lead sin nombre' }}</span>
+                      <span class="sr-sub">#{{ row.id }} · {{ BOARD_LABEL[row.stage.board] }}</span>
+                    </td>
+                    <td>{{ row.stage.label }}<span class="sr-sub">{{ OUTCOME_LABEL[row.outcome] }}</span></td>
+                    <td class="num">{{ shortDate(row.created_at) }}</td>
+                    <template v-if="traceComponent">
+                      <td><span class="pill" :class="RESULT_META[row.components[trace.component].result].pill">
+                        {{ RESULT_META[row.components[trace.component].result].icon }}
+                        {{ RESULT_META[row.components[trace.component].result].label }}
+                      </span></td>
+                      <td>{{ row.components[trace.component].reason }}</td>
+                    </template>
+                    <template v-else>
+                      <td
+                        v-for="c in trace.data.model.components"
+                        :key="c.key"
+                        class="sr-trace-mark"
+                        :class="`is-${row.components[c.key].result}`"
+                        :title="`${RESULT_META[row.components[c.key].result].label}: ${row.components[c.key].reason}`"
+                      >{{ RESULT_META[row.components[c.key].result].icon }}</td>
+                    </template>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="sr-footnote">
+              ✓ a favor · ✗ en contra · — fuera del denominador. Pasa el cursor sobre una marca para ver
+              el motivo, o elige un componente para verlos escritos. Son los mismos veredictos que suman el
+              puntaje: contar las filas «a favor» de un componente da su numerador.
+            </p>
+          </template>
+        </div>
+      </div>
+    </div>
   </main>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { apiFetch } from '../apiClient.js';
 import AppLoader from '../components/AppLoader.vue';
 import ReportBarChart from '../components/report/ReportBarChart.vue';
@@ -501,6 +723,8 @@ import {
   shortMonth as shortMonthOf
 } from '../components/report/reportFormat.js';
 import { recentMonths } from '../campaignMonths.js';
+import { hasPermission } from '../auth.js';
+import { BOARD_LABEL, leadBoardPermission, leadFunnelLink } from '../leadDeepLink.js';
 
 const PERIODS = [3, 6, 12];
 const STORAGE_KEY = 'reporteSetters.months';
@@ -935,6 +1159,80 @@ const monthlyExtras = computed(() => monthlySource.value.months.map((_, i) => {
     { label: 'Conversión a venta', value: pct(leads ? Math.round(((monthlySource.value.won[i] || 0) / leads) * 1000) / 10 : null) }
   ];
 }));
+
+// --- Efectividad ---
+const eff = computed(() => report.value.effectiveness);
+const effRows = computed(() => [...report.value.setters]
+  .sort((a, b) => (b.effectiveness.score ?? -1) - (a.effectiveness.score ?? -1)));
+const scoreText = (v) => (v === null || v === undefined ? '—' : String(v).replace('.', ','));
+const effDelta = computed(() => {
+  const { team, previous } = eff.value;
+  if (team.score === null || previous.score === null) return null;
+  return pointDelta(team.score, previous.score);
+});
+const componentLabel = (key) => eff.value?.model.components.find((c) => c.key === key)?.label
+  || trace.data?.model.components.find((c) => c.key === key)?.label || key;
+function scoreTitle(e) {
+  return e.components
+    .filter((c) => c.points !== null)
+    .map((c) => `${componentLabel(c.key)}: ${pct(c.rate)} → ${scoreText(c.points)} pts`)
+    .join('\n');
+}
+
+const RESULT_META = {
+  hit: { label: 'A favor', icon: '✓', pill: 'pill-success' },
+  miss: { label: 'En contra', icon: '✗', pill: 'pill-danger' },
+  excluded: { label: 'Fuera', icon: '—', pill: 'pill-neutral' }
+};
+const RESULT_FILTERS = [
+  { key: '', label: 'Todos' },
+  { key: 'hit', label: '✓ A favor' },
+  { key: 'miss', label: '✗ En contra' },
+  { key: 'excluded', label: '— Fuera' }
+];
+const OUTCOME_LABEL = { won: 'Ganado', lost: 'Perdido', open: 'Abierto' };
+
+const trace = reactive({
+  open: false, loading: false, error: '', data: null,
+  setterName: '', component: null, result: ''
+});
+
+async function openTrace(setter, componentKey) {
+  Object.assign(trace, {
+    open: true, loading: true, error: '', data: null,
+    setterName: setter.name, component: componentKey, result: componentKey ? 'miss' : ''
+  });
+  try {
+    const period = month.value ? `month=${month.value}` : `months=${months.value}`;
+    const response = await apiFetch(`/api/setter-report/trace?setterId=${setter.id}&${period}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo cargar la trazabilidad.');
+    trace.data = data;
+  } catch (e) {
+    trace.error = e.message;
+  } finally {
+    trace.loading = false;
+  }
+}
+function closeTrace() { trace.open = false; }
+
+const traceComponent = computed(() => (trace.component && trace.data
+  ? trace.data.effectiveness.components.find((c) => c.key === trace.component) : null));
+const traceComponentModel = computed(() => trace.data?.model.components.find((c) => c.key === trace.component) || {});
+const traceCount = (result) => (trace.data?.leads || [])
+  .filter((row) => !result || row.components[trace.component]?.result === result).length;
+const traceRows = computed(() => {
+  const rows = trace.data?.leads || [];
+  if (!trace.component || !trace.result) return rows;
+  return rows.filter((row) => row.components[trace.component]?.result === trace.result);
+});
+const canOpenBoard = (row) => hasPermission(leadBoardPermission(row));
+const shortDate = (iso) => (iso ? new Date(iso).toLocaleDateString('es-PE', {
+  day: '2-digit', month: 'short', timeZone: 'America/Lima'
+}) : '—');
+function onEsc(event) { if (event.key === 'Escape' && trace.open) closeTrace(); }
+onMounted(() => window.addEventListener('keydown', onEsc));
+onBeforeUnmount(() => window.removeEventListener('keydown', onEsc));
 </script>
 
 <style scoped>
@@ -1341,4 +1639,36 @@ const monthlyExtras = computed(() => monthlySource.value.months.map((_, i) => {
   .sr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sr-kpi-value { font-size: 1.1rem; }
 }
+/* --- Efectividad --- */
+.sr-eff-team { display: flex; flex-direction: column; align-items: flex-end; gap: 0.1rem; }
+.sr-eff-score { font-size: 1.6rem; font-weight: 700; color: var(--text-main); font-variant-numeric: tabular-nums; }
+.sr-eff-score-cell { min-width: 120px; }
+.sr-eff-bar {
+  height: 6px; border-radius: 3px; background: var(--bg-page-alt);
+  overflow: hidden; margin-bottom: 0.25rem;
+}
+.sr-eff-bar span { display: block; height: 100%; background: var(--viz-lead); }
+.sr-eff-cell {
+  background: none; border: 1px solid transparent; border-radius: var(--radius-sm, 6px);
+  padding: 0.15rem 0.35rem; cursor: pointer; text-align: right; color: inherit; font: inherit;
+}
+.sr-eff-cell:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-page-alt); }
+.sr-eff-cell:disabled { cursor: default; opacity: 0.6; }
+.sr-eff-trace-btn { white-space: nowrap; }
+.sr-eff-model { margin-top: 0.75rem; font-size: 0.8rem; color: var(--text-sub); }
+.sr-eff-model summary { cursor: pointer; font-weight: 600; color: var(--text-main); }
+.sr-eff-model p { margin: 0.5rem 0; line-height: 1.5; max-width: 90ch; }
+.sr-eff-model code, .sr-trace-explain code { font-size: 0.72rem; }
+
+.sr-trace-modal { max-width: 1100px; width: 96vw; }
+.sr-trace-sub { font-size: 0.78rem; color: var(--text-muted); margin: 0.2rem 0 0; }
+.sr-trace-chips, .sr-trace-results { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.6rem; }
+.sr-trace-explain { font-size: 0.8rem; color: var(--text-sub); }
+.sr-trace-explain p { margin: 0 0 0.5rem; line-height: 1.5; }
+.sr-trace-lead { font-weight: 600; }
+.sr-trace-mark-head { text-align: center; }
+.sr-trace-mark { text-align: center; font-weight: 700; }
+.sr-trace-mark.is-hit { color: var(--viz-won); }
+.sr-trace-mark.is-miss { color: var(--viz-lost); }
+.sr-trace-mark.is-excluded { color: var(--text-muted); }
 </style>

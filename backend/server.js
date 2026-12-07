@@ -3244,6 +3244,21 @@ app.get('/api/general-report', requireAuth, requirePermission('reports.general')
  * `/api/leads/:id` tomando "setters" como un id — el mismo motivo que
  * `/api/lead-report`.
  */
+/*
+ * La trazabilidad de la efectividad de un setter: los leads que forman cada
+ * cifra de la sección «Efectividad», con el veredicto de cada componente. Misma
+ * cohorte, misma visibilidad y mismo permiso que el reporte.
+ */
+app.get('/api/setter-report/trace', requireAuth, requirePermission('reports.setters'), async (req, res) => {
+  try {
+    res.json(await setterReportService.trace(req.user, req.query));
+  } catch (error) {
+    if (error.status === 400) return res.status(400).json({ error: error.message });
+    console.error('❌ Error al armar la trazabilidad del Reporte de Setters:', error);
+    res.status(500).json({ error: 'Error al armar la trazabilidad.', details: error.message });
+  }
+});
+
 app.get('/api/setter-report', requireAuth, requirePermission('reports.setters'), async (req, res) => {
   try {
     res.json(await setterReportService.report(req.user, req.query));

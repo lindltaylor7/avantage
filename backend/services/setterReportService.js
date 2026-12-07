@@ -18,6 +18,7 @@ import {
   percentile,
   ratio
 } from './reportPeriod.js';
+import { describeModel, leadOutcomes, scoreEffectiveness } from './setterEffectiveness.js';
 
 /**
  * Reporte de Setters: cómo le fue a cada setter, mes a mes.
@@ -168,6 +169,33 @@ export function median(values) {
   const mid = Math.floor(list.length / 2);
   const value = list.length % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2;
   return Math.round(value * 10) / 10;
+}
+
+/**
+ * Los hechos de un lead que necesita el puntaje de efectividad
+ * (`setterEffectiveness.js`), sacados de la MISMA clasificación con la que
+ * `summarize()` cuenta: el lead dormido, la reunión en pie y la respuesta se
+ * deciden acá con las mismas reglas, así que la tabla comparativa y la sección
+ * de efectividad no pueden contar distinto el mismo lead.
+ */
+export function leadFacts({ lead, verdict, movedAt }, { now = new Date() } = {}) {
+  const ahora = now instanceof Date ? now : new Date(now);
+  const meeting = verdict.meeting;
+  const open = !verdict.won && !verdict.lost;
+  const idleDays = open ? daysBetween(movedAt || lead.created_at, ahora) : null;
+  return {
+    responseMin: responseMinutes(lead),
+    qualified: lead.qualified === undefined ? null : lead.qualified,
+    activeMeetings: meeting?.active || 0,
+    cancelledMeetings: meeting?.cancelled || 0,
+    attended: (meeting?.attended || 0) > 0,
+    attendanceUnknown: (meeting?.attendanceUnknown || 0) > 0,
+    appointmentWithoutMeeting: isAppointmentStatus(lead.status) && !(meeting?.active > 0),
+    won: Boolean(verdict.won),
+    open,
+    idleDays,
+    stale: open && idleDays !== null && idleDays >= STALE_DAYS
+  };
 }
 
 /** El acumulador de un conjunto de leads: un solo sitio define qué se cuenta. */
@@ -462,7 +490,13 @@ export class SetterReportService {
     this.users = userService;
   }
 
-  async report(user, query = {}, now = new Date()) {
+  /**
+   * La cohorte del período ya clasificada y repartida por setter. Es la parte
+   * común del reporte y de su trazabilidad (`trace()`): las dos tienen que ver
+   * exactamente los mismos leads con el mismo veredicto, o el detalle dejaría
+   * de explicar la cifra.
+   */
+  async #cohort(user, query, now) {
     /*
      * Un mes concreto (`month=YYYY-MM`) reemplaza la ventana de N meses: es la
      * misma cohorte de siempre recortada a ese mes y comparada con el anterior,
@@ -698,6 +732,19 @@ export class SetterReportService {
       anotarEtapa(setter.stages);
     }
 
+    return {
+      month, months, keys, prevKeys, visibility, labelStatus, agendadas, activityRows, equipo,
+      actuales, anteriores, porSetter, sinResponsable, etapasEquipo
+    };
+  }
+
+  async report(user, query = {}, now = new Date()) {
+    const {
+      month, months, keys, prevKeys, visibility, agendadas, activityRows, equipo,
+      actuales, anteriores, porSetter, sinResponsable, etapasEquipo
+    } = await this.#cohort(user, query, now);
+    const hechos = (entries) => entries.map((entry) => leadFacts(entry, { now }));
+
     // --- Nombres: el equipo comercial de hoy, más quien ya no está en él ---
     const porId = new Map(equipo.map((miembro) => [miembro.id, miembro]));
     const desconocidos = [...porSetter.keys()].filter((id) => !porId.has(id));
@@ -738,6 +785,7 @@ export class SetterReportService {
             blocked: Number(movimientos?.blocked || 0),
             leadsTouched: Number(movimientos?.leads_touched || 0)
           },
+          effectiveness: scoreEffectiveness(hechos(setter.entries)),
           stages: topStages(setter.stages),
           monthly: {
             months: keys,
@@ -786,6 +834,19 @@ export class SetterReportService {
         meetingsBookedWithoutLead: setters.reduce((n, s) => n + s.meetingsBookedWithoutLead, 0)
       },
       teamStages: topStages(etapasEquipo),
+      /*
+       * La efectividad del equipo se calcula sobre los leads CON setter y no
+       * sobre toda la cohorte: un lead sin responsable no es trabajo de ningún
+       * setter, y contarlo bajaría el puntaje de todos por algo que es del
+       * reparto. Esos leads ya se informan aparte en `unassigned`.
+       */
+      effectiveness: {
+        model: describeModel(),
+        team: scoreEffectiveness(hechos([...porSetter.values()].flatMap((s) => s.entries))),
+        previous: scoreEffectiveness(
+          hechos(anteriores.filter((entry) => attributedSetterId(entry.lead)))
+        )
+      },
       previous: previo,
       kpis: {
         leads: kpi('leads'),
@@ -817,6 +878,69 @@ export class SetterReportService {
       },
       setters,
       unassigned: sinResponsable
+    };
+  }
+
+  /**
+   * La trazabilidad de la efectividad de UN setter: cada lead que se le
+   * atribuyó en el período, con el veredicto de cada componente y el motivo.
+   *
+   * Sale de la misma cohorte que el reporte (`#cohort()`) y de los mismos
+   * veredictos que suman el puntaje (`leadOutcomes()`), así que contar las
+   * filas marcadas «a favor» de un componente da exactamente su numerador.
+   * Respeta la visibilidad del funnel: los leads que no se ven en el tablero
+   * tampoco se ven acá. No viaja ningún importe ni dato de contacto: para
+   * comprobar una cifra alcanza con el nombre, la etapa y las fechas.
+   */
+  async trace(user, query = {}, now = new Date()) {
+    const setterId = Number(query.setterId);
+    if (!Number.isInteger(setterId) || setterId <= 0) {
+      const error = new Error('Falta el setter.');
+      error.status = 400;
+      throw error;
+    }
+
+    const { keys, labelStatus, porSetter } = await this.#cohort(user, query, now);
+    const entries = porSetter.get(setterId)?.entries || [];
+    const ids = entries.map((entry) => entry.lead.id);
+
+    const [names, persona] = await Promise.all([
+      ids.length
+        ? db('leads').whereIn('id', ids).select('id', 'full_name')
+        : [],
+      db('users').where('id', setterId).first('id', 'name')
+    ]);
+    const nameById = new Map(names.map((row) => [row.id, row.full_name]));
+
+    const leads = entries
+      .map((entry) => {
+        const { lead, verdict, movedAt } = entry;
+        const facts = leadFacts(entry, { now });
+        const board = verdict.graduated ? 'ventas' : 'setter';
+        const stage = labelStatus(lead.status, board);
+        return {
+          id: lead.id,
+          full_name: nameById.get(lead.id) || null,
+          created_at: lead.created_at,
+          first_response_at: lead.first_response_at || null,
+          responded_by_human: Boolean(lead.first_response_by),
+          last_moved_at: movedAt || null,
+          // `stage.board` es lo que lee `leadDeepLink.js` para mandar al tablero correcto.
+          stage: { label: stage?.label || 'Sin etapa', board },
+          outcome: verdict.won ? 'won' : verdict.lost ? 'lost' : 'open',
+          facts,
+          components: leadOutcomes(facts)
+        };
+      })
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+
+    return {
+      setter: { id: setterId, name: persona?.name || 'Usuario dado de baja' },
+      period: { months: keys },
+      generatedAt: now.toISOString(),
+      model: describeModel(),
+      effectiveness: scoreEffectiveness(leads.map((row) => row.facts)),
+      leads
     };
   }
 }
