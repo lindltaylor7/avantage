@@ -13,8 +13,16 @@
       <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
         <div>
           <h2 class="section-heading"><span>🚀</span> {{ project.topic }}</h2>
-          <p class="section-subheading" style="margin-bottom: 0;">
-            ✉️ {{ project.client_email }} | 📱 {{ project.client_phone }} | {{ project.academic_level }} — {{ project.field_of_study }}
+          <!-- El tipo va primero: es lo que dice cómo se lee el resto. Y los
+               datos académicos solo si los hay — un proyecto empresarial no
+               tiene ninguno, y "null — null" es peor que no escribir nada. -->
+          <p class="section-subheading pd-identity" style="margin-bottom: 0;">
+            <span class="pd-type-pill" :class="`is-${typeMeta.tone}`" :title="typeMeta.hint">
+              {{ typeMeta.icon }} {{ typeMeta.label }}
+            </span>
+            ✉️ {{ project.client_email }} | 📱 {{ project.client_phone }}<template
+              v-if="project.academic_level || project.field_of_study"
+            > | {{ [project.academic_level, project.field_of_study].filter(Boolean).join(' — ') }}</template>
           </p>
         </div>
         <span :class="['status-pill', statusClass(project.status)]" style="font-size: 0.85rem; padding: 0.35rem 0.9rem;">
@@ -506,6 +514,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
 import { apiFetch } from '../apiClient.js';
+import { PROJECT_TYPE_META, projectTypeOf } from '../projectType.js';
 
 const props = defineProps({ id: { type: String, required: true } });
 
@@ -551,6 +560,13 @@ const newTemplate = reactive({ name: '', university: '' });
  * solo se refleja en la UI para no ofrecer botones que van a fallar.
  */
 const isLocked = computed(() => Boolean(project.value?.is_locked));
+
+/**
+ * Cómo se dibuja el tipo del proyecto. Sale de `projectTypeOf()` y no de la
+ * columna cruda: una fila anterior a ella la tiene en NULL y se lee como
+ * académica, que es lo que de hecho era.
+ */
+const typeMeta = computed(() => PROJECT_TYPE_META[projectTypeOf(project.value)]);
 
 /** Atajo para que el responsable del proyecto adjunte el voucher del primer pago. */
 async function uploadVoucher(event) {
@@ -1134,6 +1150,40 @@ onMounted(() => {
   width: 100%;
   box-sizing: border-box;
 }
+
+/* ------------------------------------------------------- Tipo de proyecto */
+
+.pd-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+
+/*
+ * El par oliva + azul ya validado del panel (los mismos tonos que la píldora de
+ * la tabla de Proyectos). El nombre del tipo va escrito: el color no distingue
+ * nada con deuteranopía.
+ */
+.pd-type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.pd-type-pill.is-olive {
+  background: rgba(111, 129, 37, 0.12);
+  color: var(--on-tint-strong);
+  border: 1px solid rgba(111, 129, 37, 0.32);
+}
+.pd-type-pill.is-blue {
+  background: rgba(47, 109, 192, 0.12);
+  color: #1F4E8C;
+  border: 1px solid rgba(47, 109, 192, 0.32);
+}
+:root[data-theme="dark"] .pd-type-pill.is-olive { color: #7C9A2E; }
+:root[data-theme="dark"] .pd-type-pill.is-blue { color: #4A88DA; }
 
 /* ------------------------------------------------- Plantillas de tareas */
 .template-suggestion {

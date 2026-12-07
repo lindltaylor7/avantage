@@ -12,6 +12,7 @@ import { SetterFunnelColumnService } from './services/setterFunnelColumnService.
 import { CareerCatalogService } from './services/careerCatalogService.js';
 import { LeadRoutingService } from './services/leadRoutingService.js';
 import { ProjectService } from './services/projectService.js';
+import { normalizeProjectType, projectTypeLabel, requiresAcademicFields } from './services/projectType.js';
 import { TaskService } from './services/taskService.js';
 import { TaskTemplateService } from './services/taskTemplateService.js';
 import { QuoteService } from './services/quoteService.js';
@@ -6049,7 +6050,19 @@ app.post('/api/project-settings/test', requireAuth, requirePermission('projects.
 
 app.post('/api/projects', requireAuth, requirePermission('projects.view'), async (req, res) => {
   try {
-    const { topic, clientEmail, clientPhone, academicLevel, fieldOfStudy, deadline } = req.body;
+    const { topic, clientEmail, clientPhone, academicLevel, fieldOfStudy, deadline, projectType } = req.body;
+
+    /*
+     * El tipo decide qué campos se exigen más abajo, así que se resuelve
+     * primero. Un valor que no es del catálogo se rechaza en vez de caer en el
+     * tipo por defecto: guardar como académico un proyecto que vino mal escrito
+     * es afirmar un dato que nadie dijo, y de esta palabra cuelgan los campos
+     * que se piden, lo que muestra la tabla y lo que dice el aviso.
+     */
+    const type = normalizeProjectType(projectType);
+    if (type === undefined) {
+      return res.status(400).json({ error: 'El tipo de proyecto no es válido: debe ser académico o empresarial.' });
+    }
 
     if (!topic || !topic.trim()) {
       return res.status(400).json({ error: 'El tema/nombre del proyecto es requerido.' });
@@ -6060,24 +6073,30 @@ app.post('/api/projects', requireAuth, requirePermission('projects.view'), async
     if (!clientPhone || !clientPhone.trim()) {
       return res.status(400).json({ error: 'El celular del cliente es requerido.' });
     }
-    if (!academicLevel || !academicLevel.trim()) {
-      return res.status(400).json({ error: 'El nivel académico es requerido.' });
-    }
-    if (!fieldOfStudy || !fieldOfStudy.trim()) {
-      return res.status(400).json({ error: 'La carrera / campo de estudio es requerido.' });
+    // El nivel y la carrera son obligatorios SOLO en un proyecto académico: un
+    // proyecto empresarial no los tiene, y la pregunta se hace con la misma
+    // función con la que el formulario decide si los muestra.
+    if (requiresAcademicFields(type)) {
+      if (!academicLevel || !academicLevel.trim()) {
+        return res.status(400).json({ error: 'El nivel académico es requerido en un proyecto académico.' });
+      }
+      if (!fieldOfStudy || !fieldOfStudy.trim()) {
+        return res.status(400).json({ error: 'La carrera / campo de estudio es requerido en un proyecto académico.' });
+      }
     }
 
     const project = await projectService.createManualProject({
       topic: topic.trim(),
       clientEmail: clientEmail.trim(),
       clientPhone: clientPhone.trim(),
-      academicLevel: academicLevel.trim(),
-      fieldOfStudy: fieldOfStudy.trim(),
+      academicLevel,
+      fieldOfStudy,
+      projectType: type,
       deadline,
       createdByName: req.user?.name || null
     });
 
-    console.log(`🚀 [Proyectos] Proyecto #${project.id} creado manualmente (sin lead asociado)`);
+    console.log(`🚀 [Proyectos] Proyecto #${project.id} (${projectTypeLabel(project.project_type)}) creado manualmente (sin lead asociado)`);
     res.json({ project });
   } catch (error) {
     console.error('❌ Error al crear el proyecto:', error);

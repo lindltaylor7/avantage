@@ -216,6 +216,51 @@ antes de tocar el arranque de producción.
   se ve antes de borrar y los leads que el borrado mueve tienen que ser los mismos. **La clave no
   identifica al tablero**: eso lo contesta `leadHasGraduated()`, y `boardKeyCollision.test.js`
   fija que la colisión existe para que nadie vuelva a deducirlo del texto del status.
+- Un **proyecto es `academico` o `empresarial`** (`projects.project_type`,
+  `backend/services/projectType.js` con su espejo `src/projectType.js` y test que los compara).
+  El módulo nació alrededor de un solo negocio —la asesoría de tesis— y eso estaba escrito en el
+  esquema: `academic_level` y `field_of_study` eran `notNullable`, así que un proyecto contratado
+  por una empresa solo se podía registrar inventándole un nivel académico y una carrera, y entonces
+  el dato más importante del proyecto —de qué negocio es— no quedaba en ninguna columna mientras la
+  tabla le atribuía al cliente una carrera que nadie le preguntó. Las dos columnas pasaron a
+  admitir NULL: guardarles un «No aplica» es un texto que después hay que recordar no mostrar en
+  seis pantallas.
+  **Catálogo cerrado en el código y no una tabla de tipos**, al revés que las columnas del funnel:
+  aquellas las crea el equipo porque son etapas de su propio trabajo, mientras que de esta palabra
+  cuelgan qué campos se piden, qué valida la ruta y cómo se lee la tabla — con una lista editable,
+  «empresarial», «empresa» y «corporativo» serían tres tipos que no se pueden sumar (misma razón
+  que `LOSS_REASONS` y `THESIS_SITUATIONS`). Es `varchar` y no un `enum` de MySQL porque esto
+  crece: agregarle un valor a un enum es un `ALTER TABLE` sobre una tabla en uso.
+  **Acá el valor por defecto SÍ corresponde** (`academico`), al revés que `leads.qualified` o
+  `loss_reason`, donde el vacío significa «nadie lo registró» y un defecto mentiría: todo proyecto
+  es de un tipo desde que existe, y los que ya estaban son todos académicos —lo dicen sus propias
+  columnas obligatorias de nivel y carrera—, así que sellarlos es leer el dato y no inventarlo. Un
+  tercer estado «sin tipo» solo serviría para que la tabla no supiera qué mostrar. El `defaultTo`
+  de la columna es además la red para el camino de alta que se agregue mañana y se olvide de
+  escribirla, y `projectTypeOf()` es el único sitio que lee la columna, para que el día que cambie
+  el defecto no quede medio panel diciendo el viejo.
+  **Solo el académico tiene nivel y carrera**, y la pregunta se hace en un sitio
+  (`requiresAcademicFields()`) porque de ella cuelgan las dos puntas: qué campos muestra el
+  formulario y qué campos exige la ruta — un campo obligatorio que no se ve es un formulario que no
+  se puede enviar. Qué se guarda en esas dos columnas lo decide `academicFieldsFor()` en el
+  **servidor** y no la pantalla escondiendo campos: lo que no se filtra ahí entra igual por la API,
+  misma regla que `forProjectView()` en Entregables. Por eso pasar un proyecto a empresarial le
+  **borra** el nivel y la carrera —elegir ese tipo es decir que el proyecto no es académico, y
+  dejarlos colgados deja la fila contradiciéndose sola—, y el modal lo avisa antes de guardar, pero
+  solo si la fila de verdad tenía algo que perder: avisar de un borrado que no borra nada enseña a
+  ignorar el aviso.
+  Un tipo que **no es del catálogo se rechaza con 400** en vez de caer en el por defecto: guardar
+  como académico algo que vino mal escrito es afirmar un dato que nadie dijo. De ahí las tres
+  respuestas de `normalizeProjectType()` —`null` «no vino», `undefined` «no es del catálogo», o la
+  clave—, el mismo reparto que `normalizeLossReason()`.
+  **El proyecto que nace de una venta ganada es siempre académico**: el embudo entero —el
+  evaluador, el bot, la carrera y la universidad del lead— es de asesoría de tesis y el lead no
+  tiene dónde declarar otra cosa. Se escribe explícito en `createProjectFromLead()` aunque la
+  columna tenga ese defecto, para que el día que el funnel sepa distinguirlos haya un solo sitio
+  que cambiar; el alta manual es hoy el único camino por el que puede nacer uno empresarial. El
+  **aviso de proyecto nuevo** lo dice siempre y antes del tema (es lo primero que decide quién lo
+  lleva y qué se le entrega); un renglón que solo saliera en el caso raro haría creer que el aviso
+  no trae el dato, mismo criterio que el Asesor Operativo del aviso de pago.
 - En el módulo de **proyectos no se muestran importes** (ni en la lista, ni en el detalle, ni en sus
   notificaciones): el dinero se consulta en Finanzas, que tiene su propio permiso. Los avisos de
   bloqueo se refieren al pago por su código (`finance_income.code`), nunca por su monto.

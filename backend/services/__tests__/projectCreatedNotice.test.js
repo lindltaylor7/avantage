@@ -113,3 +113,39 @@ test('el aviso nunca tumba la creación del proyecto', async () => {
   assert.equal(result.sent, false);
   assert.equal(result.reason, 'error');
 });
+
+/* ───────────────────────── El tipo de proyecto ────────────────────────── */
+
+test('el aviso dice de qué TIPO es el proyecto, siempre', () => {
+  /*
+   * Es lo primero que decide cómo se toma el proyecto: quién lo lleva, qué se
+   * le entrega y con quién se habla. Un renglón que solo apareciera cuando el
+   * proyecto no es el caso normal haría creer que el aviso no trae el dato,
+   * que es el mismo cuidado que el «No asignado» del aviso de pago verificado.
+   */
+  const academico = buildProjectCreatedNotice({ project, clientName: 'Joselyn Ramos' });
+  assert.match(academico.body, /Tipo: Académico/);
+
+  const empresarial = buildProjectCreatedNotice({
+    project: {
+      ...project,
+      project_type: 'empresarial',
+      topic: 'Sistema de gestión documental',
+      academic_level: null,
+      field_of_study: null
+    },
+    origin: 'manual',
+    createdByName: 'Kevin'
+  });
+  assert.match(empresarial.body, /Tipo: Empresarial/);
+  // Un proyecto empresarial no tiene estudios: el renglón desaparece en vez de
+  // decir "Estudios: —", que invita a rellenarlo con cualquier cosa.
+  assert.doesNotMatch(empresarial.body, /Estudios:/);
+});
+
+test('un proyecto sin tipo guardado se anuncia como académico', () => {
+  // Las filas anteriores a la columna: se leen con `projectTypeOf()` y no con
+  // un `||` acá, para que el aviso y la tabla digan lo mismo.
+  const notice = buildProjectCreatedNotice({ project: { ...project, project_type: null } });
+  assert.match(notice.body, /Tipo: Académico/);
+});

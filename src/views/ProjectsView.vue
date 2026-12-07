@@ -119,6 +119,34 @@
           <span class="pv-chip-count">{{ countByStatus[s] || 0 }}</span>
         </button>
       </div>
+
+      <!-- Filtro por tipo, aparte del de estado: son dos preguntas distintas
+           sobre el mismo proyecto (en qué va y de qué negocio es) y se cruzan.
+           Los contadores cuentan TODO, igual que los de estado. -->
+      <div class="pv-status-filters pv-type-filters">
+        <button
+          type="button"
+          class="pv-status-chip"
+          :class="{ 'is-on': typeFilter === 'all' }"
+          @click="typeFilter = 'all'"
+        >
+          Todo tipo <span class="pv-chip-count">{{ projects.length }}</span>
+        </button>
+        <button
+          v-for="key in PROJECT_TYPES"
+          :key="key"
+          type="button"
+          class="pv-status-chip"
+          :class="{ 'is-on': typeFilter === key, 'is-empty': !countByType[key] }"
+          :title="PROJECT_TYPE_META[key].hint"
+          @click="typeFilter = typeFilter === key ? 'all' : key"
+        >
+          <span class="pv-type-pill" :class="`is-${PROJECT_TYPE_META[key].tone}`">
+            {{ PROJECT_TYPE_META[key].icon }} {{ PROJECT_TYPE_META[key].short }}
+          </span>
+          <span class="pv-chip-count">{{ countByType[key] || 0 }}</span>
+        </button>
+      </div>
     </section>
 
     <div class="glass-panel pv-panel">
@@ -144,7 +172,18 @@
               <router-link :to="`/admin/projects/${project.id}`" class="pv-topic-link">
                 {{ project.topic }}
               </router-link>
-              <div class="pv-created">Creado el {{ formatDate(project.created_at) }}</div>
+              <div class="pv-created">
+                <!-- El tipo va pegado al tema porque es lo primero que decide
+                     cómo se lee la fila. Cada tipo tiene su tinte para poder
+                     barrer una lista larga, pero la palabra va SIEMPRE escrita:
+                     el oliva y el azul son el mismo color con deuteranopía. -->
+                <span
+                  class="pv-type-pill"
+                  :class="`is-${typeMeta(project).tone}`"
+                  :title="typeMeta(project).hint"
+                >{{ typeMeta(project).icon }} {{ typeMeta(project).short }}</span>
+                Creado el {{ formatDate(project.created_at) }}
+              </div>
               <!-- Bloqueado hasta que Finanzas verifique el primer pago -->
               <div v-if="project.is_locked" class="locked-note" :title="lockedTitle(project)">
                 🔒 Esperando la verificación del primer pago
@@ -157,9 +196,21 @@
               <div v-if="project.client_phone" class="pv-sub">📱 {{ project.client_phone }}</div>
             </td>
 
+            <!-- Un proyecto empresarial no tiene nivel ni carrera, y la celda lo
+                 dice con todas las letras: el vacío en una columna se lee como
+                 un error de carga, no como "acá no corresponde". -->
             <td data-label="Nivel / Carrera">
-              <div>{{ project.academic_level }}</div>
-              <div class="pv-sub">{{ project.field_of_study }}</div>
+              <template v-if="project.academic_level || project.field_of_study">
+                <div>{{ project.academic_level || '—' }}</div>
+                <div class="pv-sub">{{ project.field_of_study || '—' }}</div>
+              </template>
+              <span
+                v-else
+                class="pv-na"
+                :title="requiresAcademicFields(projectTypeOf(project))
+                  ? 'Este proyecto académico no tiene nivel ni carrera registrados.'
+                  : 'Un proyecto empresarial no tiene nivel académico ni carrera.'"
+              >No aplica</span>
             </td>
 
             <!-- Equipo: el líder primero y con anillo, los colaboradores
@@ -289,20 +340,52 @@
               <label class="form-label">Celular del cliente</label>
               <input v-model="newProject.clientPhone" type="text" class="form-input" required />
             </div>
+
+            <!-- Tipo de proyecto. Van los dos a la vista y no en un desplegable
+                 porque son dos y de esta elección depende el resto del
+                 formulario: con un `<select>` hay que abrirlo para saber que la
+                 otra opción existe. El criterio de cada uno va escrito debajo,
+                 por la misma razón que el criterio de calificación del lead
+                 está a la vista: dos personas clasificando distinto vuelven el
+                 campo tan inútil como no tenerlo. -->
             <div class="form-group">
-              <label class="form-label">Nivel académico</label>
-              <select v-model="newProject.academicLevel" class="form-select" required>
-                <option v-for="level in ACADEMIC_LEVELS" :key="level" :value="level">{{ level }}</option>
-              </select>
+              <label class="form-label">Tipo de proyecto</label>
+              <div class="pv-type-choice">
+                <button
+                  v-for="key in PROJECT_TYPES"
+                  :key="key"
+                  type="button"
+                  class="pv-type-option"
+                  :class="[`is-${PROJECT_TYPE_META[key].tone}`, { 'is-on': newProject.projectType === key }]"
+                  :aria-pressed="newProject.projectType === key"
+                  @click="newProject.projectType = key"
+                >
+                  <span class="pv-type-icon" aria-hidden="true">{{ PROJECT_TYPE_META[key].icon }}</span>
+                  <span class="pv-type-name">{{ PROJECT_TYPE_META[key].label }}</span>
+                </button>
+              </div>
+              <p class="form-hint">{{ PROJECT_TYPE_META[newProject.projectType].hint }}</p>
             </div>
-            <div class="form-group">
-              <label class="form-label">Carrera / Campo de estudio</label>
-              <select v-model="newProject.fieldOfStudy" class="form-select" required>
-                <optgroup v-for="group in careerGroupsWith(newProject.fieldOfStudy)" :key="group.label" :label="group.label">
-                  <option v-for="career in group.careers" :key="career" :value="career">{{ career }}</option>
-                </optgroup>
-              </select>
-            </div>
+
+            <!-- El nivel y la carrera existen solo en un proyecto académico, y
+                 la pregunta es la MISMA que hace la ruta: un campo obligatorio
+                 que no se ve es un formulario que no se puede enviar. -->
+            <template v-if="requiresAcademicFields(newProject.projectType)">
+              <div class="form-group">
+                <label class="form-label">Nivel académico</label>
+                <select v-model="newProject.academicLevel" class="form-select" required>
+                  <option v-for="level in ACADEMIC_LEVELS" :key="level" :value="level">{{ level }}</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Carrera / Campo de estudio</label>
+                <select v-model="newProject.fieldOfStudy" class="form-select" required>
+                  <optgroup v-for="group in careerGroupsWith(newProject.fieldOfStudy)" :key="group.label" :label="group.label">
+                    <option v-for="career in group.careers" :key="career" :value="career">{{ career }}</option>
+                  </optgroup>
+                </select>
+              </div>
+            </template>
             <div class="form-group">
               <label class="form-label">Fecha límite (opcional)</label>
               <input v-model="newProject.deadline" type="date" class="form-input" />
@@ -344,20 +427,53 @@
               <label class="form-label">Celular del cliente</label>
               <input v-model="editing.clientPhone" type="text" class="form-input" />
             </div>
+
             <div class="form-group">
-              <label class="form-label">Nivel académico</label>
-              <select v-model="editing.academicLevel" class="form-select">
-                <option v-for="level in ACADEMIC_LEVELS" :key="level" :value="level">{{ level }}</option>
-              </select>
+              <label class="form-label">Tipo de proyecto</label>
+              <div class="pv-type-choice">
+                <button
+                  v-for="key in PROJECT_TYPES"
+                  :key="key"
+                  type="button"
+                  class="pv-type-option"
+                  :class="[`is-${PROJECT_TYPE_META[key].tone}`, { 'is-on': editing.projectType === key }]"
+                  :aria-pressed="editing.projectType === key"
+                  @click="editing.projectType = key"
+                >
+                  <span class="pv-type-icon" aria-hidden="true">{{ PROJECT_TYPE_META[key].icon }}</span>
+                  <span class="pv-type-name">{{ PROJECT_TYPE_META[key].label }}</span>
+                </button>
+              </div>
+              <p class="form-hint">{{ PROJECT_TYPE_META[editing.projectType].hint }}</p>
+              <!-- Pasar un proyecto a empresarial le borra el nivel y la
+                   carrera (lo hace el servidor). Se avisa ANTES de guardar: es
+                   un dato que alguien escribió y que no se puede recuperar,
+                   mismo cuidado que al quitarle la banda de calidad a una
+                   reunión. -->
+              <p
+                v-if="!requiresAcademicFields(editing.projectType) && (editing.hadAcademicFields)"
+                class="pv-type-warning"
+              >
+                ⚠️ Al guardarlo como empresarial se le quitan el nivel académico y la carrera.
+              </p>
             </div>
-            <div class="form-group">
-              <label class="form-label">Carrera / Campo de estudio</label>
-              <select v-model="editing.fieldOfStudy" class="form-select">
-                <optgroup v-for="group in careerGroupsWith(editing.fieldOfStudy)" :key="group.label" :label="group.label">
-                  <option v-for="career in group.careers" :key="career" :value="career">{{ career }}</option>
-                </optgroup>
-              </select>
-            </div>
+
+            <template v-if="requiresAcademicFields(editing.projectType)">
+              <div class="form-group">
+                <label class="form-label">Nivel académico</label>
+                <select v-model="editing.academicLevel" class="form-select">
+                  <option v-for="level in ACADEMIC_LEVELS" :key="level" :value="level">{{ level }}</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Carrera / Campo de estudio</label>
+                <select v-model="editing.fieldOfStudy" class="form-select">
+                  <optgroup v-for="group in careerGroupsWith(editing.fieldOfStudy)" :key="group.label" :label="group.label">
+                    <option v-for="career in group.careers" :key="career" :value="career">{{ career }}</option>
+                  </optgroup>
+                </select>
+              </div>
+            </template>
             <div class="form-group">
               <label class="form-label">Fecha límite (opcional)</label>
               <input v-model="editing.deadline" type="date" class="form-input" />
@@ -389,6 +505,13 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import { apiFetch } from '../apiClient.js';
 import { careerGroupsWith, DEFAULT_CAREER } from '../data/careers.js';
 import { avatarColor, initials } from '../avatars.js';
+import {
+  DEFAULT_PROJECT_TYPE,
+  PROJECT_TYPES,
+  PROJECT_TYPE_META,
+  projectTypeOf,
+  requiresAcademicFields
+} from '../projectType.js';
 import AppLoader from '../components/AppLoader.vue';
 
 const STATUSES = ['Creado', 'Activo', 'Iniciado', 'En Desarrollo', 'Entregado', 'Cancelado'];
@@ -401,20 +524,27 @@ const isLoading = ref(false);
 const loadError = ref('');
 const search = ref('');
 const statusFilter = ref('all');
+const typeFilter = ref('all');
 
 /**
  * Lo que la tabla muestra. Los contadores de arriba siguen contando TODO a
  * propósito: si contaran lo filtrado, elegir "Activo" dejaría los demás en cero
  * y el resumen dejaría de ser un resumen.
+ *
+ * El tipo entra también en el texto buscable: la píldora de la fila dice
+ * "Empresarial", así que escribir eso en el buscador tiene que encontrarlo —un
+ * buscador que no encuentra lo que la pantalla muestra se lee como roto.
  */
 const visibleProjects = computed(() => {
   const query = search.value.trim().toLowerCase();
   return projects.value.filter((project) => {
     if (statusFilter.value !== 'all' && project.status !== statusFilter.value) return false;
+    if (typeFilter.value !== 'all' && projectTypeOf(project) !== typeFilter.value) return false;
     if (!query) return true;
     return [
       project.topic, project.client_name, project.client_email, project.client_phone,
-      project.field_of_study, project.academic_level, project.leader_name
+      project.field_of_study, project.academic_level, project.leader_name,
+      typeMeta(project).label
     ].filter(Boolean).join(' ').toLowerCase().includes(query);
   });
 });
@@ -422,7 +552,27 @@ const visibleProjects = computed(() => {
 function clearFilters() {
   search.value = '';
   statusFilter.value = 'all';
+  typeFilter.value = 'all';
 }
+
+// ------------------------------------------------------------ TIPO DE PROYECTO
+
+/**
+ * Cómo se dibuja el tipo de un proyecto. Sale de `projectTypeOf()` y no de
+ * `project.project_type` crudo: una fila anterior a la columna la tiene en
+ * NULL y se lee como académica, que es lo que de hecho era.
+ */
+function typeMeta(project) {
+  return PROJECT_TYPE_META[projectTypeOf(project)];
+}
+
+/** Cuántos proyectos hay de cada tipo. Cuenta TODO, igual que los de estado. */
+const countByType = computed(() => {
+  const counts = {};
+  for (const key of PROJECT_TYPES) counts[key] = 0;
+  for (const project of projects.value) counts[projectTypeOf(project)] += 1;
+  return counts;
+});
 
 // ---------------------------------------------------- CORREO DE LOS AVISOS
 
@@ -546,6 +696,7 @@ const newProject = reactive({
   topic: '',
   clientEmail: '',
   clientPhone: '',
+  projectType: DEFAULT_PROJECT_TYPE,
   academicLevel: 'Pregrado (Bachiller/Título)',
   fieldOfStudy: DEFAULT_CAREER,
   deadline: ''
@@ -631,6 +782,10 @@ function openCreateModal() {
   newProject.topic = '';
   newProject.clientEmail = '';
   newProject.clientPhone = '';
+  // El formulario arranca en académico porque es lo que se registra casi
+  // siempre. Es un valor por defecto del formulario y no del dominio: el
+  // servidor exige que el tipo sea uno del catálogo, no que sea este.
+  newProject.projectType = DEFAULT_PROJECT_TYPE;
   newProject.academicLevel = 'Pregrado (Bachiller/Título)';
   newProject.fieldOfStudy = DEFAULT_CAREER;
   newProject.deadline = '';
@@ -665,8 +820,19 @@ function openEditModal(project) {
     topic: project.topic || '',
     clientEmail: project.client_email || '',
     clientPhone: project.client_phone || '',
+    projectType: projectTypeOf(project),
+    // Un proyecto empresarial no tiene nivel ni carrera: los campos quedan
+    // precargados con los de siempre por si alguien lo pasa a académico, pero
+    // no se muestran ni viajan mientras el tipo sea empresarial (el servidor
+    // los guarda en NULL de todos modos, ver `academicFieldsFor()`).
     academicLevel: project.academic_level || ACADEMIC_LEVELS[0],
     fieldOfStudy: project.field_of_study || DEFAULT_CAREER,
+    // Si el proyecto TENÍA nivel o carrera guardados, pasarlo a empresarial se
+    // los borra y hay que avisarlo. Se mira el dato guardado y no el del
+    // formulario, que viene precargado con un valor por defecto aunque la fila
+    // esté vacía: avisar de un borrado que no borra nada enseña a ignorar el
+    // aviso.
+    hadAcademicFields: Boolean(project.academic_level || project.field_of_study),
     deadline: project.deadline ? String(project.deadline).slice(0, 10) : ''
   };
 }
@@ -953,9 +1119,113 @@ onMounted(() => {
 
 .pv-topic-link:hover { color: var(--accent-cyan); text-decoration: underline; }
 
-.pv-created { font-size: 0.72rem; color: var(--text-muted); margin-top: 0.2rem; }
+.pv-created {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
 .pv-client-name { color: var(--text-main); font-weight: 600; }
 .pv-sub { color: var(--text-muted); font-size: 0.76rem; }
+
+/* --- Tipo de proyecto ---------------------------------------------------- */
+
+/*
+ * El par oliva + azul es el ya validado del panel (los mismos `--viz-1` /
+ * `--viz-2` del Reporte General, que pasaron el chequeo de daltonismo en los
+ * dos temas). Aun así el color nunca va solo: la píldora lleva el nombre del
+ * tipo escrito, porque el oliva y el azul son el mismo color con deuteranopía.
+ */
+.pv-type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+
+.pv-type-pill.is-olive {
+  background: rgba(111, 129, 37, 0.12);
+  color: var(--on-tint-strong);
+  border: 1px solid rgba(111, 129, 37, 0.32);
+}
+.pv-type-pill.is-blue {
+  background: rgba(47, 109, 192, 0.12);
+  color: #1F4E8C;
+  border: 1px solid rgba(47, 109, 192, 0.32);
+}
+:root[data-theme="dark"] .pv-type-pill.is-olive { color: #7C9A2E; }
+:root[data-theme="dark"] .pv-type-pill.is-blue { color: #4A88DA; }
+
+.pv-type-filters { margin-top: 0.4rem; }
+
+/*
+ * Los dos tipos a la vista en el formulario y no en un desplegable: son dos, y
+ * de esta elección depende el resto del formulario — con un `<select>` hay que
+ * abrirlo para enterarse de que la otra opción existe.
+ */
+.pv-type-choice { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.pv-type-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 10rem;
+  justify-content: center;
+  padding: 0.55rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-2);
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-sub);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.pv-type-option:hover { border-color: var(--border-strong); }
+
+/* El elegido se marca con el borde Y con el texto en su tono: solo con el
+   fondo teñido, los dos se parecen demasiado en el tema oscuro. */
+.pv-type-option.is-on.is-olive {
+  border-color: #6F8125;
+  background: rgba(111, 129, 37, 0.12);
+  color: var(--on-tint-strong);
+}
+.pv-type-option.is-on.is-blue {
+  border-color: #2F6DC0;
+  background: rgba(47, 109, 192, 0.12);
+  color: #1F4E8C;
+}
+:root[data-theme="dark"] .pv-type-option.is-on.is-olive { border-color: #7C9A2E; color: #7C9A2E; }
+:root[data-theme="dark"] .pv-type-option.is-on.is-blue { border-color: #4A88DA; color: #4A88DA; }
+
+.pv-type-icon { font-size: 1rem; line-height: 1; }
+
+.pv-type-warning {
+  margin: 0.4rem 0 0;
+  font-size: 0.76rem;
+  color: var(--accent-rose);
+}
+
+/* "No aplica" escrito, en punteado: una celda vacía se lee como un error de
+   carga y no como "acá no corresponde". Misma regla que el "Sin motivo" de la
+   tarjeta de un lead perdido. */
+.pv-na {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  border-bottom: 1px dotted var(--border-strong);
+  cursor: help;
+}
 
 .pv-progress-cell { min-width: 150px; }
 .pv-bar { margin-bottom: 0.3rem; }

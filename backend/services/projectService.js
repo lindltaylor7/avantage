@@ -3,6 +3,11 @@ import path from 'path';
 import { db } from '../db/connection.js';
 import { uploadDir as projectUploadDir } from '../middleware/upload.js';
 import { avatarUrlFor } from './userService.js';
+import {
+  DEFAULT_PROJECT_TYPE,
+  academicFieldsFor,
+  normalizeProjectType
+} from './projectType.js';
 
 /**
  * Estado con el que nace un proyecto recién ganado, todavía sin el primer pago
@@ -109,6 +114,13 @@ export class ProjectService {
       client_phone: lead.phone,
       academic_level: lead.academic_level,
       field_of_study: lead.field_of_study,
+      // Una venta cerrada en el funnel es un proyecto ACADÉMICO: el embudo
+      // entero —el evaluador, el bot, la carrera y la universidad del lead— es
+      // de asesoría de tesis, y el lead no tiene dónde declarar otra cosa. Se
+      // escribe explícito aunque la columna tenga ese valor por defecto, para
+      // que el día que el funnel sepa distinguirlos este sea el único sitio que
+      // haya que cambiar y no una regla escondida en el esquema.
+      project_type: DEFAULT_PROJECT_TYPE,
       status: 'Creado'
     });
     await this.#inviteClientToPortal(lead.email, lead.full_name);
@@ -120,15 +132,25 @@ export class ProjectService {
 
   /**
    * Crea un proyecto manualmente, sin que provenga de un lead ganado en el funnel.
+   *
+   * Es el único camino por el que puede nacer un proyecto **empresarial**: el
+   * del funnel es siempre académico. El nivel y la carrera los decide
+   * `academicFieldsFor()` según el tipo y no lo que llegue en el cuerpo —un
+   * proyecto de una empresa los guarda en NULL aunque la pantalla los mande—,
+   * porque lo que no se filtra en el servidor entra igual por la API.
    */
-  async createManualProject({ topic, clientEmail, clientPhone, academicLevel, fieldOfStudy, deadline, createdByName = null }) {
+  async createManualProject({
+    topic, clientEmail, clientPhone, academicLevel, fieldOfStudy, deadline,
+    projectType, createdByName = null
+  }) {
+    const type = normalizeProjectType(projectType) || DEFAULT_PROJECT_TYPE;
     const [id] = await db('projects').insert({
       lead_id: null,
       topic,
       client_email: clientEmail,
       client_phone: clientPhone,
-      academic_level: academicLevel,
-      field_of_study: fieldOfStudy,
+      ...academicFieldsFor(type, { academicLevel, fieldOfStudy }),
+      project_type: type,
       deadline: deadline || null,
       status: 'Creado'
     });
@@ -286,7 +308,7 @@ export class ProjectService {
    * correo o el celular con el que se creó. Solo se tocan los campos que
    * llegan, para que la pantalla pueda mandar un formulario parcial.
    */
-  async updateProject(id, { topic, clientEmail, clientPhone, academicLevel, fieldOfStudy, deadline }) {
+  async updateProject(id, { topic, clientEmail, clientPhone, academicLevel, fieldOfStudy, deadline, projectType }) {
     const project = await db('projects').where({ id }).first();
     if (!project) return null;
 
@@ -302,8 +324,30 @@ export class ProjectService {
       changes.client_email = clean;
     }
     if (clientPhone !== undefined) changes.client_phone = String(clientPhone).trim() || null;
-    if (academicLevel !== undefined) changes.academic_level = String(academicLevel).trim() || null;
-    if (fieldOfStudy !== undefined) changes.field_of_study = String(fieldOfStudy).trim() || null;
+
+    /*
+     * El tipo manda sobre el nivel y la carrera, así que las tres columnas se
+     * resuelven juntas y no una por una: pasar un proyecto a empresarial le
+     * borra los dos campos académicos (ver `academicFieldsFor()`), y dejarlos
+     * colgados haría que la tabla le siguiera atribuyendo una carrera a una
+     * empresa. Un cuerpo que no manda el tipo no lo cambia —la pantalla puede
+     * mandar un formulario parcial— pero igual se consulta el guardado, porque
+     * de él depende qué hacer con los campos académicos que sí llegaron.
+     */
+    const type = normalizeProjectType(projectType);
+    if (type === undefined && projectType !== undefined) {
+      throw new Error('El tipo de proyecto no es válido: debe ser académico o empresarial.');
+    }
+    const effectiveType = type || normalizeProjectType(project.project_type) || DEFAULT_PROJECT_TYPE;
+    if (type) changes.project_type = type;
+
+    if (academicLevel !== undefined || fieldOfStudy !== undefined || type) {
+      const fields = academicFieldsFor(effectiveType, {
+        academicLevel: academicLevel !== undefined ? academicLevel : project.academic_level,
+        fieldOfStudy: fieldOfStudy !== undefined ? fieldOfStudy : project.field_of_study
+      });
+      Object.assign(changes, fields);
+    }
     if (deadline !== undefined) changes.deadline = deadline || null;
 
     if (Object.keys(changes).length > 0) await db('projects').where({ id }).update(changes);

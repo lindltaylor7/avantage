@@ -14,6 +14,8 @@
  * por su código, igual que en el resto del módulo. El detalle del cobro se
  * consulta en Finanzas, que tiene su propio permiso.
  */
+import { projectTypeLabel, projectTypeOf } from './projectType.js';
+
 export class ProjectNoticeService {
   constructor({ emailService, notificationService, projectSettingsService } = {}) {
     this.emailService = emailService;
@@ -164,6 +166,11 @@ export function buildProjectCreatedNotice({ project, origin = 'lead', createdByN
   lines.push('');
 
   lines.push('PROYECTO');
+  // El tipo va SIEMPRE y antes del tema: es lo primero que decide cómo se toma
+  // el proyecto (quién lo lleva, qué se le entrega, con quién se habla), y un
+  // renglón que solo sale cuando no es el caso normal hace creer que el aviso
+  // no trae el dato. Mismo criterio que el Asesor Operativo del aviso de pago.
+  lines.push(`Tipo: ${projectTypeLabel(projectTypeOf(project))}`);
   lines.push(`Tema: ${project?.topic || '—'}`);
   lines.push(`Fecha límite: ${project?.deadline ? formatDay(project.deadline) : 'todavía sin definir'}`);
   lines.push(`Estado: ${project?.status || 'Creado'}`);
