@@ -5,24 +5,24 @@ import path from 'node:path';
 import fs from 'node:fs';
 import ExcelJS from 'exceljs';
 
-import { CampaignExportService } from '../campaignExportService.js';
-import { MESSAGE_TRAIL_FLOOR } from '../leadMessageTrail.js';
+import { CampaignExportService, LEAD_TRAIL_SCHEMA_VERSION } from '../campaignExportService.js';
+import { MAX_CELL_CHARS } from '../leadMessageTrail.js';
 
 /**
- * La hoja "Mensajes" y las columnas de ficha que se le agregaron a "Ruta de
- * leads" el 08/12/2026.
+ * La hoja «Mensajes» y las columnas que se le agregaron a «Ruta de leads».
  *
  * Lo que fijan estas pruebas es sobre todo lo que NO se puede colapsar: una
- * columna declarada que nunca se escribe (el fallo que dejó "Motivo de la
- * pérdida" diciendo "Sin registrar" en 450 filas y que ya había dejado en
- * blanco "Citas agendadas"), un dato que el CRM no tiene y que la hoja afirma
- * igual, y un recorte que el archivo no declara.
+ * columna declarada que nunca se escribe (el fallo que dejó «Motivo de la
+ * pérdida» diciendo «Sin registrar» en 511 filas y que ya había dejado en
+ * blanco «Citas agendadas»), un dato que el CRM no tiene y que la hoja afirma
+ * igual, un texto recortado sin avisar, y una nota interna leída como algo que
+ * se le dijo al cliente.
  */
 
-/** Las columnas de la hoja de mensajes, en su orden exacto. */
+/** Las columnas de la hoja de mensajes, en el orden que pidió la dirección. */
 const COLUMNAS_MENSAJES = [
-  'ID del lead', 'Canal', 'Contacto (ID / teléfono)', 'Fecha y hora (Lima)',
-  'Dirección', 'Quién lo envió', 'Tipo', 'Texto', 'Anuncio de origen (ID)'
+  'ID del lead', 'Teléfono', 'ID de origen', 'N.º de mensaje', 'Fecha y hora',
+  'Dirección', 'Quién lo envió', 'Tipo', 'Texto', 'Canal', 'Etapa del lead al exportar'
 ];
 
 function readSheet(sheet) {
@@ -51,7 +51,11 @@ function leadConFicha(extra = {}) {
     academicStatus: 'Egresado',
     academicCycle: null,
     academicLevel: 'Pregrado',
-    birthDate: '1998-03-20',
+    // Los tres datos ya resueltos por `leadProfileFacts` en campaignService.
+    graduationYear: 2009,
+    hasBachelor: false,
+    age: 34,
+    inboundMessages: 7,
     additionalNotes: 'Llegó por el formulario. Pregunta por el precio.',
     setterNotes: [
       { body: 'La llamé, no contestó.', author_name: 'Mishel', created_at: '2026-11-20T15:00:00.000Z' },
@@ -59,7 +63,15 @@ function leadConFicha(extra = {}) {
     ],
     lossStage: 'descartado_tras_contacto',
     lossReason: 'precio_elevado',
-    qualified: false,
+    // La derivada del tablero y la marca de la persona, que ahora son dos.
+    qualified: true,
+    setterQualified: null,
+    hasCtwaClid: true,
+    metaEvents: [
+      { eventName: 'QualifiedLead', at: '2026-12-07T15:00:00.000Z' },
+      { eventName: 'LeadSubmitted', at: '2026-12-08T15:00:00.000Z' }
+    ],
+    metaLastAttempt: { state: 'enviado', reason: null, at: '2026-12-08T15:00:00.000Z' },
     ...extra
   };
 }
@@ -70,188 +82,254 @@ function entregaDeMensajes(extra = {}) {
     rows: [
       {
         leadId: 777,
-        channel: 'WhatsApp',
+        phone: '987654321',
         contactId: '51987654321',
-        at: '2026-11-18T14:52:00.000Z',
-        direction: 'Entrante (lead)',
+        adSourceId: '52612751062205',
+        seq: 1,
+        at: '2026-12-08T14:17:05.000Z',
+        direction: 'Entrante',
         sender: 'Lead',
         type: 'Texto',
-        text: 'Hola, soy egresada de la UNCP, necesito asesoría de tesis',
-        adSourceId: '120210000123456789'
+        text: 'Hola, egresé el 2009 de la UNCP 😊',
+        channel: 'WhatsApp',
+        stage: 'No Califica / Sin Resp.'
       },
       {
         leadId: 777,
-        channel: 'WhatsApp',
+        phone: '987654321',
         contactId: '51987654321',
-        at: '2026-11-18T14:52:20.000Z',
+        adSourceId: '52612751062205',
+        seq: 2,
+        at: '2026-12-08T14:17:25.000Z',
         direction: 'Saliente',
-        sender: 'Avan o app de WhatsApp',
+        sender: 'Avan',
         type: 'Texto',
         text: '¡Hola! Con gusto te ayudo.',
-        adSourceId: '120210000123456789'
+        channel: 'WhatsApp',
+        stage: 'No Califica / Sin Resp.'
+      },
+      {
+        leadId: 777,
+        phone: '987654321',
+        contactId: null,
+        adSourceId: null,
+        seq: 3,
+        at: '2026-12-08T14:30:00.000Z',
+        direction: 'Interno',
+        sender: 'Mishel',
+        type: 'Nota interna',
+        text: 'La llamé: egresó hace años, no califica.',
+        channel: 'Nota interna',
+        stage: 'No Califica / Sin Resp.'
       },
       {
         // Una conversación que nadie registró como lead: se publica igual.
         leadId: null,
-        channel: 'WhatsApp',
+        phone: 'PE.2379096279586501',
         contactId: 'PE.2379096279586501',
-        at: '2026-11-19T10:00:00.000Z',
-        direction: 'Entrante (lead)',
+        adSourceId: null,
+        seq: 1,
+        at: '2026-12-08T15:00:00.000Z',
+        direction: 'Entrante',
         sender: 'Lead',
         type: 'Audio',
-        text: 'audio sin transcribir',
-        adSourceId: null
+        text: '[audio sin transcribir]',
+        channel: 'WhatsApp',
+        stage: null
       }
     ],
-    totalFilas: 3,
-    filas: 3,
+    totalFilas: 4,
+    filas: 4,
     offset: 0,
-    limites: { filas_por_entrega: 100000, desde_el: MESSAGE_TRAIL_FLOOR },
+    limites: { filas_por_entrega: 120000, desde_el: 'sin piso: todo el historial' },
     avisos: [],
-    resumen: { mensajes: 3, conversaciones: 2, leads: 1, sin_lead: 1 },
+    resumen: { mensajes: 3, notas_internas: 1, filas: 4, conversaciones: 2, leads: 1, sin_lead: 1 },
     ...extra
   };
 }
 
-async function build({ leadTrail = [], mensajes = null, includeMessages = true } = {}) {
+async function build({ leadTrail = [], mensajes = null, includeMessages = true, topeEnElLibro } = {}) {
   const service = new CampaignExportService({
     campaignService: {
       async getPerformance() { return { campaigns: [], leadTrail }; }
     },
     leadMessageTrailService: mensajes
       ? { async list() { return mensajes; } }
-      : null
+      : null,
+    // El tope se inyecta para poder probar el corte sin armar un libro de
+    // 50.001 filas: esa prueba costaba más que todo el resto de la suite.
+    ...(topeEnElLibro === undefined ? {} : { messagesInBookLimit: topeEnElLibro })
   });
 
-  const { workbook, filename } = await service.buildWorkbook({ includeMessages });
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mensajes-')), filename);
+  const { workbook, filename, messagesFile } = await service.buildWorkbook({ includeMessages });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mensajes-'));
+  const file = path.join(dir, filename);
   await workbook.xlsx.writeFile(file);
 
   const leido = new ExcelJS.Workbook();
   await leido.xlsx.readFile(file);
-  fs.rmSync(path.dirname(file), { recursive: true, force: true });
-  return leido;
+
+  let aparte = null;
+  if (messagesFile) {
+    const file2 = path.join(dir, messagesFile.filename);
+    await messagesFile.workbook.xlsx.writeFile(file2);
+    aparte = new ExcelJS.Workbook();
+    await aparte.xlsx.readFile(file2);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { workbook: leido, filename, messagesFile, aparte };
 }
 
 // ────────────────────────────── La hoja nueva ───────────────────────────────
 
-test('la hoja "Mensajes" trae sus columnas en orden', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const sheet = wb.getWorksheet('Mensajes');
+test('la hoja "Mensajes" trae sus columnas en el orden pedido', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const sheet = workbook.getWorksheet('Mensajes');
 
   assert.ok(sheet, 'la hoja debería existir');
   assert.deepEqual(sheet.getRow(1).values.slice(1), COLUMNAS_MENSAJES);
 });
 
-test('una fila por mensaje, con quién habló y qué dijo', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const filas = readSheet(wb.getWorksheet('Mensajes'));
+test('una fila por mensaje, numerada dentro de la conversación del lead', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const filas = readSheet(workbook.getWorksheet('Mensajes'));
 
-  assert.equal(filas.length, 3);
+  assert.equal(filas.length, 4);
+  assert.deepEqual(filas.map((f) => f['N.º de mensaje']), [1, 2, 3, 1]);
   assert.equal(filas[0]['Quién lo envió'], 'Lead');
-  assert.equal(filas[0]['Texto'], 'Hola, soy egresada de la UNCP, necesito asesoría de tesis');
-  /*
-   * El saliente sin autor no se atribuye al bot: un asesor escribiendo desde
-   * la app de WhatsApp Business llega por el mismo camino.
-   */
-  assert.equal(filas[1]['Quién lo envió'], 'Avan o app de WhatsApp');
+  assert.equal(filas[0]['Texto'], 'Hola, egresé el 2009 de la UNCP 😊', 'los emojis viajan tal cual');
+  assert.equal(filas[1]['Quién lo envió'], 'Avan');
 });
 
-test('el ID del lead es el mismo de "Ruta de leads": es el único cruce', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const ruta = readSheet(wb.getWorksheet('Ruta de leads'));
-  const mensajes = readSheet(wb.getWorksheet('Mensajes'));
+test('una nota interna NO se escribe como saliente', async () => {
+  /*
+   * El lead nunca la vio. Leerla como algo que se le dijo al cliente es el peor
+   * error posible en una hoja con la que se escriben guiones.
+   */
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const nota = readSheet(workbook.getWorksheet('Mensajes'))[2];
+
+  assert.equal(nota['Dirección'], 'Interno');
+  assert.equal(nota['Tipo'], 'Nota interna');
+  assert.equal(nota['Quién lo envió'], 'Mishel');
+});
+
+test('la fecha lleva segundos y es hora de Lima', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const sheet = workbook.getWorksheet('Mensajes');
+  const headers = sheet.getRow(1).values.slice(1);
+  const col = headers.indexOf('Fecha y hora') + 1;
+  const valor = sheet.getRow(2).getCell(col).value;
+
+  assert.ok(valor instanceof Date, 'debería ser una fecha de Excel, no texto');
+  // 14:17:05 UTC = 09:17:05 en Lima.
+  assert.equal(valor.getHours(), 9);
+  assert.equal(valor.getMinutes(), 17);
+  assert.equal(valor.getSeconds(), 5, 'sin los segundos el orden no se puede comprobar');
+  assert.equal(sheet.getColumn(col).numFmt, 'dd/mm/yyyy hh:mm:ss');
+});
+
+test('el lead y su teléfono cruzan con "Ruta de leads"', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const ruta = readSheet(workbook.getWorksheet('Ruta de leads'));
+  const mensajes = readSheet(workbook.getWorksheet('Mensajes'));
 
   assert.equal(ruta[0]['ID del lead'], '777');
   assert.equal(mensajes[0]['ID del lead'], '777');
+  assert.equal(ruta[0]['Teléfono'], '987654321');
+  assert.equal(mensajes[0]['Teléfono'], '987654321');
 });
 
-test('los ids viajan como texto y llegan enteros', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const filas = readSheet(wb.getWorksheet('Mensajes'));
+test('el ID de origen se llama igual en las dos hojas y llega entero', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha({ adSourceId: '52612751062205' })], mensajes: entregaDeMensajes() });
+  const mensajes = readSheet(workbook.getWorksheet('Mensajes'));
 
-  // 18 dígitos: leído como número, Excel le cambia los últimos.
-  assert.equal(filas[0]['Anuncio de origen (ID)'], '120210000123456789');
-  assert.equal(typeof filas[0]['Anuncio de origen (ID)'], 'string');
-  // Y el `wa_id` que NO es un teléfono se publica tal cual.
-  assert.equal(filas[2]['Contacto (ID / teléfono)'], 'PE.2379096279586501');
+  assert.equal(mensajes[0]['ID de origen'], '52612751062205');
+  assert.equal(typeof mensajes[0]['ID de origen'], 'string', 'como texto: 14 dígitos');
 });
 
 test('una conversación sin ficha se publica y se dice, no se esconde', async () => {
-  /*
-   * Es una persona que escribió, a la que el bot hasta le contestó, y que no
-   * figura en ningún tablero. Esconderla es exactamente el fallo que
-   * `orphanConversationService` vino a tapar.
-   */
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const filas = readSheet(wb.getWorksheet('Mensajes'));
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const filas = readSheet(workbook.getWorksheet('Mensajes'));
 
-  assert.equal(filas[2]['ID del lead'], 'Sin lead en el CRM');
+  assert.equal(filas[3]['ID del lead'], 'Sin lead en el CRM');
+  assert.equal(filas[3]['Etapa del lead al exportar'], '-', 'sin ficha no hay etapa que completar');
+  assert.equal(filas[3]['ID de origen'], '-');
 });
 
-test('una conversación que no nació de un anuncio dice "-" y no queda vacía', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const filas = readSheet(wb.getWorksheet('Mensajes'));
+test('la etapa del lead se repite en todas sus filas', async () => {
+  // Es la etapa AL EXPORTAR y no la que tenía al escribir cada mensaje: es lo
+  // que permite leer solo las conversaciones de los descartados.
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const filas = readSheet(workbook.getWorksheet('Mensajes')).slice(0, 3);
 
-  assert.equal(filas[2]['Anuncio de origen (ID)'], '-');
+  for (const fila of filas) assert.equal(fila['Etapa del lead al exportar'], 'No Califica / Sin Resp.');
 });
 
 test('sin mensajes la hoja lo dice en vez de quedar en blanco', async () => {
-  const wb = await build({
+  const { workbook } = await build({
     leadTrail: [leadConFicha()],
     mensajes: { ...entregaDeMensajes(), rows: [], totalFilas: 0, filas: 0 }
   });
-  const filas = readSheet(wb.getWorksheet('Mensajes'));
+  const filas = readSheet(workbook.getWorksheet('Mensajes'));
 
   assert.equal(filas.length, 1);
-  assert.match(String(filas[0]['ID del lead']), new RegExp(MESSAGE_TRAIL_FLOOR));
+  assert.match(String(filas[0]['ID del lead']), /No hay mensajes/);
 });
 
-// ──────────────────── El permiso y la hoja de lectura ───────────────────────
+// ──────────────────── El archivo aparte y el permiso ────────────────────────
+
+test('pasado el tope, los mensajes salen en un archivo aparte con el mismo corte', async () => {
+  /*
+   * El libro se arma entero en memoria y la dirección pidió que el archivo de
+   * campañas no pase de 20 MB. El corte es por filas y no por bytes: el tamaño
+   * del .xlsx solo se conoce después de comprimirlo, o sea después de haber
+   * armado en memoria justo lo que se quería evitar.
+   */
+  const muchas = Array.from({ length: 3 }, (_, i) => ({
+    leadId: 777, phone: '987654321', contactId: '51987654321', adSourceId: null,
+    seq: i + 1, at: '2026-12-08T14:17:05.000Z', direction: 'Entrante', sender: 'Lead',
+    type: 'Texto', text: `mensaje ${i}`, channel: 'WhatsApp', stage: 'Descartado'
+  }));
+
+  const { workbook, messagesFile, aparte } = await build({
+    leadTrail: [leadConFicha()],
+    mensajes: { ...entregaDeMensajes(), rows: muchas, totalFilas: muchas.length, filas: muchas.length },
+    topeEnElLibro: 2
+  });
+
+  assert.equal(workbook.getWorksheet('Mensajes'), undefined, 'no va en el libro de campañas');
+  assert.ok(messagesFile, 'debería venir el archivo aparte');
+  assert.match(messagesFile.filename, /^mensajes-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.ok(aparte.getWorksheet('Mensajes'), 'y la hoja va en ese archivo');
+
+  // Y el libro de campañas dice dónde quedaron, en vez de omitirlas en silencio.
+  const lectura = readSheet(workbook.getWorksheet('Cómo leer este libro'));
+  const texto = lectura.map((r) => String(r['Qué dice'] || '')).join('\n');
+  assert.match(texto, /archivo aparte/i);
+});
 
 test('sin el permiso la hoja no va, y la hoja de lectura dice por qué', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: null, includeMessages: false });
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: null, includeMessages: false });
 
-  assert.equal(wb.getWorksheet('Mensajes'), undefined);
-  /*
-   * Omitirla en silencio haría creer que no hay conversaciones registradas,
-   * que es la conclusión opuesta a la verdadera.
-   */
-  const lectura = readSheet(wb.getWorksheet('Cómo leer este libro'));
+  assert.equal(workbook.getWorksheet('Mensajes'), undefined);
+  const lectura = readSheet(workbook.getWorksheet('Cómo leer este libro'));
   const fila = lectura.find((r) => String(r['Qué dice'] || '').includes('campaigns.messages'));
   assert.ok(fila, 'la hoja de lectura debería nombrar el permiso que falta');
 });
 
-test('la hoja de lectura publica cuántos mensajes entraron y desde cuándo', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const lectura = readSheet(wb.getWorksheet('Cómo leer este libro'));
-  const texto = lectura.map((r) => `${r['Tema']} ${r['Qué dice']}`).join('\n');
-
-  assert.match(texto, /3 mensajes de 2 conversaciones/);
-  assert.match(texto, new RegExp(MESSAGE_TRAIL_FLOOR));
-});
-
 test('los avisos del servicio se copian a la hoja de lectura', async () => {
-  /*
-   * Un recorte que el consumidor tiene que descubrir restando filas es un
-   * recorte que no se descubre: la misma regla del sobre de
-   * `bridgeContract.js`.
-   */
-  const wb = await build({
+  const { workbook } = await build({
     leadTrail: [leadConFicha()],
-    mensajes: entregaDeMensajes({ avisos: ['Se entregaron 100000 de 240000 filas.'] })
+    mensajes: entregaDeMensajes({ avisos: ['Se entregaron 120000 de 240000 filas.'] })
   });
-  const lectura = readSheet(wb.getWorksheet('Cómo leer este libro'));
+  const lectura = readSheet(workbook.getWorksheet('Cómo leer este libro'));
   const texto = lectura.map((r) => String(r['Qué dice'] || '')).join('\n');
 
-  assert.match(texto, /100000 de 240000/);
+  assert.match(texto, /120000 de 240000/);
 });
 
 test('si los mensajes fallan el libro sale igual, con el motivo escrito', async () => {
-  /*
-   * El gasto y las ventas son lo que este archivo tiene que entregar sí o sí;
-   * la conversación es una capa encima.
-   */
   const service = new CampaignExportService({
     campaignService: { async getPerformance() { return { campaigns: [], leadTrail: [leadConFicha()] }; } },
     leadMessageTrailService: { async list() { throw new Error('tabla inaccesible'); } }
@@ -264,30 +342,85 @@ test('si los mensajes fallan el libro sale igual, con el motivo escrito', async 
   assert.match(texto, /tabla inaccesible/);
 });
 
-// ─────────────── Las columnas nuevas de "Ruta de leads" ─────────────────────
+// ─────────────── Las columnas nuevas de «Ruta de leads» ─────────────────────
 
 test('la ficha académica se escribe: ninguna columna nueva queda declarada y vacía', async () => {
-  /*
-   * El fallo que motivó buena parte de esto: una columna declarada que nunca
-   * se llena no rompe nada y se lee como un cero o como un "no". "Motivo de la
-   * pérdida" salía "Sin registrar" en las 450 filas perdidas del corte del
-   * 07/12/2026 porque `loss_reason` no se leía de la base.
-   */
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const fila = readSheet(wb.getWorksheet('Ruta de leads'))[0];
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const fila = readSheet(workbook.getWorksheet('Ruta de leads'))[0];
 
   assert.equal(fila['Universidad'], 'Universidad Nacional del Centro del Perú');
   assert.equal(fila['Grado de instrucción'], 'Egresado');
   assert.equal(fila['Nivel del trabajo'], 'Pregrado');
+  assert.equal(fila['Año de egreso'], 2009);
+  assert.equal(fila['Tiene bachiller'], 'No', 'egresado es "le falta el grado"');
+  assert.equal(fila['Edad'], 34);
+  assert.equal(fila['N.º de mensajes del lead'], 7);
   assert.equal(fila['Motivo de la pérdida'], 'Precio elevado');
-  assert.match(String(fila['Notas de la ficha']), /Pregunta por el precio/);
+});
+
+test('«Calificado» dice lo que cuenta el tablero y la marca humana va aparte', async () => {
+  /*
+   * El fallo que esto cierra: la hoja publicaba la marca de una persona —vacía
+   * en casi todos los leads— en una columna llamada «Calificado», así que decía
+   * «Sin calificar» en las 596 filas mientras la cabecera del Setter Funnel
+   * decía 7%. Dos preguntas distintas con el mismo nombre.
+   */
+  const { workbook } = await build({
+    leadTrail: [leadConFicha(), leadConFicha({ leadId: 778, qualified: false, setterQualified: true })],
+    mensajes: entregaDeMensajes()
+  });
+  const filas = readSheet(workbook.getWorksheet('Ruta de leads'));
+
+  assert.equal(filas[0]['Calificado'], 'Sí');
+  assert.equal(filas[0]['Calificado por una persona'], 'Sin calificar');
+  assert.equal(filas[1]['Calificado'], 'No');
+  assert.equal(filas[1]['Calificado por una persona'], 'Sí');
+});
+
+test('el cambio de significado de «Calificado» sube la versión del esquema', async () => {
+  // Es exactamente para lo que existe esa versión: una columna que empieza a
+  // contar otra cosa rompe la comparación con los archivos viejos.
+  assert.equal(LEAD_TRAIL_SCHEMA_VERSION, 4);
+
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const fila = readSheet(workbook.getWorksheet('Ruta de leads'))[0];
+  assert.equal(fila['Versión del esquema'], 4);
+});
+
+test('las tres columnas de verificación de Meta se escriben', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const fila = readSheet(workbook.getWorksheet('Ruta de leads'))[0];
+
+  assert.equal(fila['Tiene ctwa_clid'], 'Sí');
+  assert.equal(fila['Eventos enviados a Meta'], 'QualifiedLead 07/12 · LeadSubmitted 08/12');
+  assert.equal(fila['Estado del último envío'], 'Aceptado');
+});
+
+test('un rechazo de Meta viaja con su mensaje, y un omitido no es un rechazo', async () => {
+  /*
+   * El mensaje de Meta es lo único que dice qué hay que corregir. Y un
+   * `omitido` —el lead no tenía atribución de Meta— no es un error: tratarlo
+   * como tal mandaría a arreglar algo que está bien.
+   */
+  const { workbook } = await build({
+    leadTrail: [
+      leadConFicha({ metaLastAttempt: { state: 'error', reason: 'Invalid event name', at: '2026-12-08T15:00:00.000Z' } }),
+      leadConFicha({ leadId: 778, metaEvents: [], metaLastAttempt: { state: 'omitido', reason: 'sin_atribucion_meta', at: null } }),
+      leadConFicha({ leadId: 779, metaEvents: [], metaLastAttempt: null })
+    ],
+    mensajes: entregaDeMensajes()
+  });
+  const filas = readSheet(workbook.getWorksheet('Ruta de leads'));
+
+  assert.equal(filas[0]['Estado del último envío'], 'Rechazado: Invalid event name');
+  assert.match(String(filas[1]['Estado del último envío']), /^No enviado \(sin_atribucion_meta\)/);
+  assert.equal(filas[1]['Eventos enviados a Meta'], 'Ninguno');
+  assert.equal(filas[2]['Estado del último envío'], 'No enviado');
 });
 
 test('la bitácora de la setter sale completa, con fecha y autor de cada apunte', async () => {
-  // Una bitácora de la que solo se ve el último apunte no dice cómo se llegó
-  // ahí, que es justo lo que se viene a leer.
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const fila = readSheet(wb.getWorksheet('Ruta de leads'))[0];
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const fila = readSheet(workbook.getWorksheet('Ruta de leads'))[0];
   const notas = String(fila['Notas de la setter']);
 
   assert.match(notas, /Mishel/);
@@ -296,74 +429,85 @@ test('la bitácora de la setter sale completa, con fecha y autor de cada apunte'
   assert.match(notas, /20\/11\/2026/);
 });
 
-test('el ciclo de un egresado dice "-": no le falta, no le corresponde', async () => {
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const fila = readSheet(wb.getWorksheet('Ruta de leads'))[0];
-
-  assert.equal(fila['Ciclo'], '-');
-});
-
-test('el año de egreso dice "sin dato" porque el CRM no lo tiene, y no se deduce', async () => {
-  /*
-   * No lo pregunta el formulario de Meta, ni el de TikTok, ni Avan, y
-   * "Egresado" no dice desde cuándo. La columna se publica igual: si faltara
-   * se leería como que el dato se perdió, y diciendo "sin dato" es exactamente
-   * la pregunta que hay que llevarle al formulario.
-   */
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const fila = readSheet(wb.getWorksheet('Ruta de leads'))[0];
-
-  assert.equal(fila['Año de egreso'], 'sin dato');
-
-  const lectura = readSheet(wb.getWorksheet('Cómo leer este libro'));
-  const texto = lectura.map((r) => `${r['Tema']} ${r['Qué dice']}`).join('\n');
-  assert.match(texto, /Año de egreso/);
-});
-
-test('la edad sale de la fecha de nacimiento y dice "sin dato" cuando no está', async () => {
-  const wb = await build({
-    leadTrail: [leadConFicha(), leadConFicha({ leadId: 778, birthDate: null })],
+test('sin notas la celda dice "-": una bitácora vacía no es un dato que falte', async () => {
+  const { workbook } = await build({
+    leadTrail: [leadConFicha({ setterNotes: [], additionalNotes: null })],
     mensajes: entregaDeMensajes()
   });
-  const filas = readSheet(wb.getWorksheet('Ruta de leads'));
+  const fila = readSheet(workbook.getWorksheet('Ruta de leads'))[0];
 
-  assert.ok(Number(filas[0]['Edad']) >= 27, 'nacida en 1998');
-  assert.equal(filas[1]['Edad'], 'sin dato');
+  assert.equal(fila['Notas de la setter'], '-');
+  assert.equal(fila['Notas de la ficha'], '-');
+});
+
+test('el ciclo de un egresado dice "-": no le falta, no le corresponde', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  assert.equal(readSheet(workbook.getWorksheet('Ruta de leads'))[0]['Ciclo'], '-');
+});
+
+test('lo que no se pudo leer dice "sin dato" y no se deduce', async () => {
+  const { workbook } = await build({
+    leadTrail: [leadConFicha({ graduationYear: null, age: null, hasBachelor: null, university: null })],
+    mensajes: entregaDeMensajes()
+  });
+  const fila = readSheet(workbook.getWorksheet('Ruta de leads'))[0];
+
+  assert.equal(fila['Año de egreso'], 'sin dato');
+  assert.equal(fila['Edad'], 'sin dato');
+  assert.equal(fila['Tiene bachiller'], 'sin dato');
+  assert.equal(fila['Universidad'], 'sin dato');
 });
 
 test('un contacto SIN ficha dice "-" en la ficha académica y no "sin dato"', async () => {
-  /*
-   * Las dos convenciones de la hoja: `-` es "no corresponde" y `sin dato` es
-   * "esto debería estar y falta". A un contacto que nadie registró no hay a
-   * quién pedirle la universidad.
-   */
-  const wb = await build({
+  const { workbook } = await build({
     leadTrail: [{ leadId: null, name: 'Sin ficha', phone: '999888777', platform: 'Meta', paid: true }],
     mensajes: entregaDeMensajes()
   });
-  const fila = readSheet(wb.getWorksheet('Ruta de leads'))[0];
+  const fila = readSheet(workbook.getWorksheet('Ruta de leads'))[0];
 
   assert.equal(fila['ID del lead'], 'Sin lead en el CRM');
   assert.equal(fila['Universidad'], '-');
   assert.equal(fila['Año de egreso'], '-');
   assert.equal(fila['Edad'], '-');
-  assert.equal(fila['Notas de la setter'], '-');
+  assert.equal(fila['N.º de mensajes del lead'], '-');
+  assert.equal(fila['Tiene ctwa_clid'], '-');
+});
+
+test('un lead con ficha y sin mensajes dice 0, que es un cero de verdad', async () => {
+  const { workbook } = await build({
+    leadTrail: [leadConFicha({ inboundMessages: 0 })],
+    mensajes: entregaDeMensajes()
+  });
+  assert.equal(readSheet(workbook.getWorksheet('Ruta de leads'))[0]['N.º de mensajes del lead'], 0);
+});
+
+test('una nota larguísima no se recorta en silencio', async () => {
+  /*
+   * Excel no admite más de 32.767 caracteres en una celda —un texto más largo
+   * deja el libro sin poder abrirse—, así que ahí sí hay que cortar; lo que no
+   * se puede hacer es cortar sin decirlo, que es lo que esta hoja hacía.
+   */
+  const { workbook } = await build({
+    leadTrail: [leadConFicha({ additionalNotes: 'a'.repeat(MAX_CELL_CHARS + 500) })],
+    mensajes: entregaDeMensajes()
+  });
+  const celda = String(readSheet(workbook.getWorksheet('Ruta de leads'))[0]['Notas de la ficha']);
+
+  assert.ok(celda.length <= MAX_CELL_CHARS, 'tiene que entrar en la celda');
+  assert.match(celda, /la nota completa tiene \d+ caracteres/);
 });
 
 test('las columnas nuevas van al FINAL: el contrato con marketing no se mueve', async () => {
-  /*
-   * El importador de marketing busca las columnas por el nombre del
-   * encabezado, pero no hay forma de comprobar desde acá que no haya además un
-   * lector posicional. Correr 40 columnas para ganar comodidad de lectura es
-   * un riesgo que no hace falta correr — el id va al final por eso.
-   */
-  const wb = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
-  const headers = wb.getWorksheet('Ruta de leads').getRow(1).values.slice(1);
+  const { workbook } = await build({ leadTrail: [leadConFicha()], mensajes: entregaDeMensajes() });
+  const headers = workbook.getWorksheet('Ruta de leads').getRow(1).values.slice(1);
 
   assert.equal(headers[0], 'Lead', 'la primera columna sigue siendo la de siempre');
   assert.equal(headers[1], 'Teléfono');
-  assert.deepEqual(headers.slice(-9), [
-    'ID del lead', 'Universidad', 'Grado de instrucción', 'Ciclo', 'Nivel del trabajo',
-    'Año de egreso', 'Edad', 'Notas de la ficha', 'Notas de la setter'
+  assert.deepEqual(headers.slice(-15), [
+    'ID del lead', 'Universidad', 'Año de egreso', 'Tiene bachiller', 'Edad',
+    'Grado de instrucción', 'Ciclo', 'Nivel del trabajo',
+    'Notas de la ficha', 'Notas de la setter', 'N.º de mensajes del lead',
+    'Calificado por una persona',
+    'Tiene ctwa_clid', 'Eventos enviados a Meta', 'Estado del último envío'
   ]);
 });

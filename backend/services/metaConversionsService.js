@@ -169,12 +169,41 @@ export function eventTimeFor({ movedAt, metaCreatedAt = null, createdAt = null, 
  * `business_messaging` + `messaging_channel: 'whatsapp'` para los de
  * Click-to-WhatsApp.
  *
- * No viaja ningún importe. Es la misma regla que el resto del sistema —el
- * dinero vive en Finanzas, con su propio permiso— y acá además significa no
- * mandarle a Meta cuánto facturó cada cliente: para optimizar por calidad de
- * lead alcanza con la etapa.
+ * **El importe viaja solo en `Purchase` y solo si se pide.** Hasta el
+ * 08/12/2026 no viajaba ninguno —la regla era la misma del resto del sistema:
+ * el dinero vive en Finanzas— y la dirección pidió lo contrario, porque sin
+ * `value` Meta no puede optimizar por valor y trata igual una venta de S/ 1.500
+ * y una de S/ 8.500. Es una decisión suya y está acotada a este campo: sigue
+ * sin viajar nada de Finanzas (ni cuotas, ni cobrado, ni códigos), solo el
+ * precio pactado del trato que se acaba de ganar. `Purchase` se acepta igual
+ * sin importe (verificado contra Meta el 20/10/2026), así que un lead sin
+ * `total_amount` se manda sin `value` en vez de no mandarse.
+ *
+ * **`event_id` va siempre y es determinista** (`crm-<lead>-<evento>`, ver
+ * `eventIdFor`): es lo que hace que un reenvío no se cuente como una segunda
+ * conversión. Con un id al azar, reabrir y volver a ganar una venta sería dos
+ * ventas para Meta. Es la misma decisión que ya tenía la integración de TikTok
+ * y que acá faltaba: la deduplicación dependía solo de `meta_capi_events`, o
+ * sea de nuestro lado, así que un evento enviado dos veces desde dos procesos
+ * —o reenviado después de restaurar un respaldo— entraba dos veces.
  */
-export function buildEvent({ eventName, eventTime, identifier, leadEventSource = DEFAULT_LEAD_EVENT_SOURCE, messagingIdentity = {} }) {
+export function buildEvent({
+  eventName,
+  eventTime,
+  identifier,
+  leadEventSource = DEFAULT_LEAD_EVENT_SOURCE,
+  messagingIdentity = {},
+  eventId = null,
+  value = null,
+  currency = null
+}) {
+  /*
+   * El importe solo tiene sentido con la divisa al lado: un `value: 8500` sin
+   * `currency` lo lee Meta en la moneda de la cuenta, que puede no ser la
+   * nuestra. Los dos o ninguno.
+   */
+  const money = value != null && currency ? { value: Number(value), currency: String(currency) } : {};
+
   if (identifier.kind === 'ctwa_clid') {
     /*
      * El `ctwa_clid` no alcanza: Meta exige además, dentro de `user_data`, el
@@ -189,23 +218,50 @@ export function buildEvent({ eventName, eventTime, identifier, leadEventSource =
     return {
       event_name: eventName,
       event_time: eventTime,
+      ...(eventId ? { event_id: eventId } : {}),
       action_source: 'business_messaging',
       messaging_channel: 'whatsapp',
       user_data: {
         ctwa_clid: identifier.value,
         ...(pageId ? { page_id: String(pageId) } : {}),
         ...(!pageId && wabaId ? { whatsapp_business_account_id: String(wabaId) } : {})
-      }
+      },
+      ...(Object.keys(money).length ? { custom_data: money } : {})
     };
   }
 
   return {
     event_name: eventName,
     event_time: eventTime,
+    ...(eventId ? { event_id: eventId } : {}),
     action_source: 'system_generated',
     user_data: { lead_id: identifier.value },
-    custom_data: { lead_event_source: leadEventSource, event_source: 'crm' }
+    custom_data: { lead_event_source: leadEventSource, event_source: 'crm', ...money }
   };
+}
+
+/**
+ * El `event_id` de un evento: determinista por lead y por evento.
+ *
+ * Determinista y no al azar a propósito, igual que en TikTok: un reenvío llega
+ * con el mismo id y Meta lo descarta, mientras que con un id nuevo cada envío
+ * contaría como una conversión más. Y por lead + nombre de evento y no por
+ * movimiento, porque es la misma pregunta que contesta `alreadySent()`: un lead
+ * reabierto y vuelto a ganar no es una segunda venta.
+ *
+ * El nombre del evento se normaliza (minúsculas, sin espacios) porque de un
+ * lado viene el que escribió el equipo en la pantalla ("Venta ganada") y del
+ * otro el estándar de Meta ("Purchase"): el id tiene que ser estable, no
+ * legible.
+ */
+export function eventIdFor(leadId, eventName) {
+  const evento = String(eventName || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return `crm-${leadId}-${evento}`;
 }
 
 /**
@@ -251,6 +307,40 @@ export function messagingEventName(status, winningStatuses = new Set()) {
   if (MESSAGING_LOSS_STATUSES.includes(status)) return null;
   return winningStatuses.has(status) ? 'Purchase' : 'LeadSubmitted';
 }
+
+/**
+ * El evento de «lead calificado», que NO es un cambio de etapa.
+ *
+ * Lo pidió la dirección el 08/12/2026 con un argumento que se sostiene solo:
+ * hay muchos más leads calificados que citas, así que es la señal que le da a
+ * Meta varias por semana en vez de una. El disparador es la marca que pone una
+ * persona (`leads.qualified`), no una columna del Kanban, así que no pasa por
+ * el mapeo de `meta_capi_stage_events` —ahí las filas son etapas— y por eso el
+ * nombre está escrito acá.
+ *
+ * **Lo que todavía NO está verificado**: Meta documenta `QualifiedLead` para la
+ * integración de CRM (`action_source: system_generated`), y con
+ * `business_messaging` su lista de nombres válidos es más corta — el 20/10/2026
+ * rechazó un nombre propio con "proporciona un valor válido como Purchase o
+ * LeadSubmitted". Puede que rechace este también. Se manda igual y el rechazo
+ * queda en `meta_capi_events` con el mensaje de Meta tal cual, que es lo que
+ * hay que mirar: inventarle un reemplazo —mandarlo como `LeadSubmitted`— haría
+ * que la calificación y la cita contaran como el mismo evento y se perdería
+ * justo la señal que esto viene a agregar.
+ */
+export const QUALIFIED_LEAD_EVENT = 'QualifiedLead';
+
+/**
+ * La divisa del importe de `Purchase`.
+ *
+ * Fija y no configurable: el negocio factura en soles y `leads.total_amount`
+ * está en soles, así que una variable de entorno solo daría la oportunidad de
+ * declarar una divisa que no es la del importe — y Meta no tiene forma de
+ * detectarlo: aceptaría el evento y optimizaría con valores 3,7 veces más
+ * grandes. Si algún día se factura en otra moneda, el campo que falta es uno en
+ * `leads` al lado del monto, no una variable global.
+ */
+export const PURCHASE_CURRENCY = 'PEN';
 
 /**
  * Y con qué token se le habla a ese conjunto. Viajan juntos porque un token
@@ -379,6 +469,18 @@ export class MetaConversionsService {
    * identificadores que no son teléfonos (los BSUID de Instagram).
    */
   async ctwaClidFor(lead) {
+    /*
+     * La FICHA primero. `leads.ctwa_clid` se escribe al nacer el lead (ver
+     * `ctwaAttribution()` en leadService) y es lo único que sobrevive a la fuga
+     * que el propio webhook tiene: responde 200 antes de procesar, así que un
+     * primer mensaje que no se guardó se llevaba consigo el único rastro del
+     * click id — y este método lo buscaba SOLO en los mensajes, de modo que
+     * justo el lead al que le falta la conversación quedaba sin reportar.
+     * Es la misma razón por la que la columna existe.
+     */
+    const guardado = String(lead?.ctwa_clid || '').trim();
+    if (guardado) return guardado;
+
     const identificador = String(lead?.phone || '').trim();
     if (!identificador) return null;
 
@@ -495,12 +597,25 @@ export class MetaConversionsService {
         return { state: 'omitido', reason: time.reason };
       }
 
+      /*
+       * El importe, SOLO en la venta ganada. Sale de `leads.total_amount` —el
+       * precio pactado del trato— y no de lo cobrado en Finanzas: Meta tiene
+       * que enterarse del valor de la venta cuando se cierra, y lo cobrado
+       * llega en cuotas durante meses, cuando el evento ya no se puede mandar
+       * (la ventana es de 7 días). Un lead sin precio se manda sin importe.
+       */
+      const esVenta = eventName === 'Purchase' || (await loadWinningStatuses()).has(status);
+      const monto = esVenta ? Number(lead.total_amount) : null;
+
       const event = buildEvent({
         eventName,
         eventTime: time.eventTime,
         identifier,
         leadEventSource: config.leadEventSource,
-        messagingIdentity: { pageId: config.messagingPageId, wabaId: config.messagingWabaId }
+        messagingIdentity: { pageId: config.messagingPageId, wabaId: config.messagingWabaId },
+        eventId: eventIdFor(lead.id, eventName),
+        value: Number.isFinite(monto) && monto > 0 ? monto : null,
+        currency: Number.isFinite(monto) && monto > 0 ? PURCHASE_CURRENCY : null
       });
 
       const result = await this.sendEvents([event], config, dataset, tokenFor(identifier.kind, config));
@@ -525,6 +640,91 @@ export class MetaConversionsService {
       return { state: result.ok ? 'enviado' : 'error', reason: result.error || null };
     } catch (error) {
       console.error(`❌ [Meta CAPI] No se pudo reportar el lead #${lead?.id}:`, error.message);
+      return { state: 'error', reason: error.message };
+    }
+  }
+
+  /**
+   * Reporta que una persona marcó este lead como calificado.
+   *
+   * Es el hermano de `reportStageChange()` y comparte todo lo que importa —el
+   * identificador, el conjunto de datos, la ventana de 7 días, la bitácora y el
+   * control de repetidos— pero NO el mapeo de etapas: el disparador es la
+   * columna `leads.qualified`, no una columna del Kanban, así que no hay fila en
+   * `meta_capi_stage_events` que consultar ni que el equipo pueda apagar. Si
+   * algún día hay que poder apagarlo, el sitio es una fila con una clave
+   * reservada en esa tabla, no un `if` acá.
+   *
+   * **Nunca lanza** y no se espera: lo llama `setQualified()`, donde una
+   * excepción dejaría la marca puesta y la respuesta en error. Y solo reporta la
+   * calificación POSITIVA: un "no califica" mandado como evento le diría a Meta
+   * que busque gente parecida a la que no sirve, y Meta no optimiza en contra de
+   * un evento — es la misma razón por la que los desenlaces de pérdida no se
+   * reportan por la vía de mensajería.
+   */
+  async reportQualifiedLead(lead, { qualifiedAt = new Date() } = {}) {
+    try {
+      const config = this.config();
+      if (!config.enabled) return { state: 'omitido', reason: 'sin_configurar' };
+
+      const identifier = resolveIdentifier(lead, await this.ctwaClidFor(lead));
+      if (!identifier) return { state: 'omitido', reason: 'sin_atribucion_meta' };
+
+      const dataset = datasetFor(identifier.kind, config);
+      if (!dataset) {
+        return {
+          state: 'omitido',
+          reason: identifier.kind === 'ctwa_clid' ? 'sin_dataset_de_mensajes' : 'sin_dataset_de_crm'
+        };
+      }
+      if (identifier.kind === 'ctwa_clid' && !config.messagingPageId && !config.messagingWabaId) {
+        return { state: 'omitido', reason: 'sin_page_id_ni_waba_id' };
+      }
+
+      const eventName = QUALIFIED_LEAD_EVENT;
+      if (await this.alreadySent(lead.id, eventName)) {
+        return { state: 'omitido', reason: 'ya_enviado' };
+      }
+
+      const time = eventTimeFor({
+        movedAt: qualifiedAt,
+        metaCreatedAt: lead.meta_created_time,
+        createdAt: lead.created_at
+      });
+      if (!time.ok) {
+        await this.#log({ lead, eventName, identifier, state: 'omitido', reason: time.reason });
+        return { state: 'omitido', reason: time.reason };
+      }
+
+      const event = buildEvent({
+        eventName,
+        eventTime: time.eventTime,
+        identifier,
+        leadEventSource: config.leadEventSource,
+        messagingIdentity: { pageId: config.messagingPageId, wabaId: config.messagingWabaId },
+        eventId: eventIdFor(lead.id, eventName)
+      });
+
+      const result = await this.sendEvents([event], config, dataset, tokenFor(identifier.kind, config));
+      await this.#log({
+        lead,
+        eventName,
+        identifier,
+        eventTime: new Date(time.eventTime * 1000),
+        state: result.ok ? 'enviado' : 'error',
+        reason: result.ok ? null : result.error,
+        httpStatus: result.httpStatus,
+        response: result.body
+      });
+
+      if (result.ok) {
+        console.log(`📤 [Meta CAPI] Lead #${lead.id} → "${eventName}" (${identifier.kind}).`);
+      } else {
+        console.error(`❌ [Meta CAPI] Lead #${lead.id} → "${eventName}": ${result.error}`);
+      }
+      return { state: result.ok ? 'enviado' : 'error', reason: result.error || null };
+    } catch (error) {
+      console.error(`❌ [Meta CAPI] No se pudo reportar la calificación del lead #${lead?.id}:`, error.message);
       return { state: 'error', reason: error.message };
     }
   }
@@ -788,6 +988,115 @@ export class MetaConversionsService {
     const resumen = { enviado: 0, error: 0, omitido: 0 };
     for (const row of rows) resumen[row.state] = Number(row.n || 0);
     return resumen;
+  }
+
+  /**
+   * El informe que marketing pidió el 08/12/2026: qué se envió en los últimos
+   * 30 días, por tipo de evento, cuántos llevaban `ctwa_clid`, cuántos aceptó
+   * Meta y cuántos rechazó con qué mensaje.
+   *
+   * Va en la MISMA respuesta del `GET` y no detrás de un botón, por la misma
+   * razón que la comprobación de elegibilidad de TikTok: escondida detrás de un
+   * clic, nadie la hace — y la pregunta que contesta ("¿está llegando algo?") es
+   * justo la que hay que hacerse al abrir la pantalla.
+   *
+   * **Los tres estados van separados y el rechazo lleva su mensaje.** Un
+   * "enviados: 40" sin los rechazados al lado se lee como que llegaron 40, y
+   * el motivo del rechazo es lo único que dice qué hay que corregir — con
+   * `QualifiedLead` recién estrenado eso importa más que nunca: puede que Meta
+   * no acepte ese nombre con `business_messaging` (ver `QUALIFIED_LEAD_EVENT`)
+   * y la única forma de saberlo es leer su respuesta acá.
+   *
+   * La cobertura de `ctwa_clid` se mide en DOS sitios y no en uno: en los
+   * eventos (con qué se identificó lo que ya se mandó) y en las FICHAS de los
+   * leads de anuncio de WhatsApp (de cuántos se podría mandar algo). La segunda
+   * es la que dice si el problema es nuestro o del proveedor: sin click id no
+   * hay conjunto de datos ni configuración que arregle esa mitad.
+   */
+  async report({ days = 30 } = {}) {
+    const desde = new Date(Date.now() - days * 86400 * 1000);
+
+    const [porEvento, rechazos, clids, fichas] = await Promise.all([
+      db('meta_capi_events')
+        .where('created_at', '>=', desde)
+        .groupBy('event_name', 'state')
+        .select('event_name', 'state', db.raw('COUNT(*) as n')),
+      /*
+       * El motivo de cada rechazo con su conteo, no el último: dos rechazos
+       * distintos se arreglan distinto, y quedarse con el más reciente esconde
+       * el que afecta a más eventos.
+       */
+      db('meta_capi_events')
+        .where('created_at', '>=', desde)
+        .where('state', 'error')
+        .groupBy('event_name', 'reason')
+        .select('event_name', 'reason', db.raw('COUNT(*) as n'))
+        .orderBy('n', 'desc')
+        .limit(20),
+      db('meta_capi_events')
+        .where('created_at', '>=', desde)
+        .groupBy('event_name', 'identifier_kind')
+        .select('event_name', 'identifier_kind', db.raw('COUNT(*) as n')),
+      /*
+       * Los leads que vinieron de un anuncio de WhatsApp: los que tienen
+       * `ctwa_ad_id`. De ellos, cuántos tienen el click id guardado en la
+       * ficha. Se pregunta por el anuncio y no por el canal porque es la única
+       * columna que afirma "esto vino de un clic en un anuncio".
+       */
+      db('leads')
+        .whereNotNull('ctwa_ad_id')
+        .select(
+          db.raw('COUNT(*) as total'),
+          db.raw('SUM(CASE WHEN ctwa_clid IS NOT NULL AND ctwa_clid <> \'\' THEN 1 ELSE 0 END) as con_clid')
+        )
+        .first()
+    ]);
+
+    const eventos = new Map();
+    const fila = (nombre) => {
+      if (!eventos.has(nombre)) {
+        eventos.set(nombre, {
+          evento: nombre, enviados: 0, errores: 0, omitidos: 0, por_ctwa_clid: 0, por_lead_id: 0
+        });
+      }
+      return eventos.get(nombre);
+    };
+
+    for (const row of porEvento) {
+      const f = fila(row.event_name || 'sin nombre');
+      if (row.state === 'enviado') f.enviados = Number(row.n);
+      else if (row.state === 'error') f.errores = Number(row.n);
+      else f.omitidos = Number(row.n);
+    }
+    for (const row of clids) {
+      const f = fila(row.event_name || 'sin nombre');
+      if (row.identifier_kind === 'ctwa_clid') f.por_ctwa_clid = Number(row.n);
+      else if (row.identifier_kind === 'lead_id') f.por_lead_id = Number(row.n);
+    }
+
+    const totalFichas = Number(fichas?.total || 0);
+    const conClid = Number(fichas?.con_clid || 0);
+
+    return {
+      dias: days,
+      desde: desde.toISOString(),
+      eventos: [...eventos.values()].sort((a, b) => b.enviados - a.enviados),
+      rechazos: rechazos.map((r) => ({
+        evento: r.event_name,
+        motivo: r.reason || 'sin motivo registrado',
+        veces: Number(r.n)
+      })),
+      /*
+       * `null` y no 0 cuando no hay un solo lead de anuncio de WhatsApp: un
+       * 0% diría que el proveedor dejó de mandar el click id, cuando lo que
+       * pasa es que no hubo leads de ese tipo para medirlo.
+       */
+      ctwa_clid_en_fichas: {
+        leads_de_anuncio_whatsapp: totalFichas,
+        con_clid: conClid,
+        porcentaje: totalFichas ? Math.round((conClid / totalFichas) * 100) : null
+      }
+    };
   }
 
   async #log({ lead, stage, eventName = null, identifier, stageChangeId, eventTime = null, state, reason = null, httpStatus = null, response = null }) {

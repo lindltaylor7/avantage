@@ -311,6 +311,15 @@ export class WhatsappMessageService {
         body,
         direction: 'outbound',
         status: 'sent',
+        /*
+         * Por qué camino salió. El eco no trae autor —no dice qué usuario del
+         * panel lo mandó— así que `sent_by` queda nulo igual que en un envío de
+         * Avan, y sin esta marca los dos casos son indistinguibles: cualquier
+         * pantalla que nombre al autor tendría que decir "Avan o app de
+         * WhatsApp" o afirmar "Avan" y hacer pasar por automática una respuesta
+         * humana. Es lo que lee la columna «Quién lo envió» del exportable.
+         */
+        outbound_via: 'whatsapp_app',
         raw_payload: rawPayload ? JSON.stringify(rawPayload) : null,
         received_at: sentAt || new Date()
       })

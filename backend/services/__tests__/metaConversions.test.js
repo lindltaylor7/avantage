@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BACKFILL_WINDOW_DAYS,
+  PURCHASE_CURRENCY,
+  QUALIFIED_LEAD_EVENT,
   buildEvent,
   datasetFor,
+  eventIdFor,
   eventTimeFor,
   leadIdValue,
   messagingEventName,
@@ -148,13 +151,98 @@ test('el evento de formulario NO lleva page_id', () => {
   assert.equal(event.user_data.page_id, undefined);
 });
 
-test('ningún evento lleva importes', () => {
-  // Decisión del equipo: Meta recibe la etapa, no cuánto facturó el cliente.
+test('sin importe pedido, ningún evento lleva importes', () => {
+  /*
+   * Sigue siendo el caso de TODOS los eventos menos la venta ganada: Meta
+   * recibe la etapa, no cuánto facturó el cliente. Y una venta sin precio
+   * pactado también va sin importe — `Purchase` se acepta igual (verificado
+   * contra Meta el 20/10/2026), así que no se manda un cero que diría que la
+   * venta no valió nada.
+   */
   for (const identifier of [{ kind: 'lead_id', value: 1 }, { kind: 'ctwa_clid', value: 'x' }]) {
     const event = buildEvent({ eventName: 'Venta ganada', eventTime: 1760000000, identifier });
     assert.equal(event.custom_data?.value, undefined);
     assert.equal(event.custom_data?.currency, undefined);
   }
+});
+
+test('la venta ganada SÍ puede llevar su importe, con la divisa al lado', () => {
+  /*
+   * Lo pidió la dirección el 08/12/2026: sin `value`, Meta no puede optimizar
+   * por valor y trata igual una venta de S/ 1.500 y una de S/ 8.500. Está
+   * acotado a este campo — sigue sin viajar nada de Finanzas.
+   */
+  const porFormulario = buildEvent({
+    eventName: 'Purchase',
+    eventTime: 1760000000,
+    identifier: { kind: 'lead_id', value: 1 },
+    value: 8500,
+    currency: PURCHASE_CURRENCY
+  });
+  assert.equal(porFormulario.custom_data.value, 8500);
+  assert.equal(porFormulario.custom_data.currency, 'PEN');
+  // Y el evento de formulario conserva lo suyo: el importe se suma, no reemplaza.
+  assert.equal(porFormulario.custom_data.event_source, 'crm');
+
+  const porMensajeria = buildEvent({
+    eventName: 'Purchase',
+    eventTime: 1760000000,
+    identifier: { kind: 'ctwa_clid', value: 'ARabc' },
+    value: 1500,
+    currency: PURCHASE_CURRENCY
+  });
+  assert.equal(porMensajeria.custom_data.value, 1500);
+  assert.equal(porMensajeria.custom_data.currency, 'PEN');
+});
+
+test('un importe sin divisa no viaja: los dos o ninguno', () => {
+  /*
+   * Un `value` suelto lo lee Meta en la moneda de la cuenta, que puede no ser
+   * la nuestra — y la diferencia entre soles y dólares es 3,7 veces el valor de
+   * cada venta, sin que nada falle a la vista.
+   */
+  const event = buildEvent({
+    eventName: 'Purchase',
+    eventTime: 1760000000,
+    identifier: { kind: 'lead_id', value: 1 },
+    value: 8500
+  });
+  assert.equal(event.custom_data?.value, undefined);
+});
+
+test('cada evento lleva un event_id determinista, para que un reenvío no cuente dos veces', () => {
+  /*
+   * Con un id al azar, reabrir y volver a ganar una venta serían dos ventas
+   * para Meta. La deduplicación dependía solo de `meta_capi_events`, o sea de
+   * nuestro lado: un envío repetido desde dos procesos entraba dos veces.
+   */
+  assert.equal(eventIdFor(4821, 'Purchase'), 'crm-4821-purchase');
+  // El nombre se normaliza porque de un lado viene el que escribió el equipo
+  // ("Venta ganada") y del otro el estándar de Meta: el id tiene que ser
+  // estable, no legible.
+  assert.equal(eventIdFor(4821, 'Venta ganada'), 'crm-4821-venta_ganada');
+  assert.equal(eventIdFor(4821, 'Cotización'), 'crm-4821-cotizacion');
+
+  const event = buildEvent({
+    eventName: 'Purchase',
+    eventTime: 1760000000,
+    identifier: { kind: 'ctwa_clid', value: 'ARabc' },
+    eventId: eventIdFor(4821, 'Purchase')
+  });
+  assert.equal(event.event_id, 'crm-4821-purchase');
+});
+
+test('el evento de lead calificado existe y no se traduce a otro nombre', () => {
+  /*
+   * Lo pidió la dirección: hay muchos más calificados que citas, así que da
+   * varias señales por semana en vez de una. Y NO se traduce a `LeadSubmitted`
+   * —aunque Meta pueda rechazarlo con `business_messaging`, ver el comentario
+   * de `QUALIFIED_LEAD_EVENT`— porque entonces la calificación y la cita
+   * contarían como el mismo evento y se perdería justo la señal nueva. El
+   * rechazo queda en la bitácora con el mensaje de Meta tal cual.
+   */
+  assert.equal(QUALIFIED_LEAD_EVENT, 'QualifiedLead');
+  assert.notEqual(QUALIFIED_LEAD_EVENT, messagingEventName('calificando', new Set(['ganado'])));
 });
 
 test('un movimiento de más de 7 días no se intenta', () => {

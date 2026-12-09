@@ -1263,40 +1263,72 @@ antes de tocar el arranque de producción.
   de contactos cuyo dinero no se puede sumar: una suma no puede sumar un desconocido, y sin el
   conteo el total se lee como completo cuando puede no estarlo. La clave de agrupación por anuncio
   lleva la **plataforma** adelante, porque los ids de Meta y de TikTok son los dos numéricos.
-  Desde el 08/12/2026 publica además la **ficha de la persona** —«ID del lead», «Universidad»,
-  «Grado de instrucción», «Ciclo», «Nivel del trabajo», «Año de egreso», «Edad», «Notas de la
-  ficha» y «Notas de la setter»—, todas **al final** y sin subir `LEAD_TRAIL_SCHEMA_VERSION`: son
-  campos que se agregan, no campos que cambian de significado. **El id también va al final**, aunque
-  sea la columna que más se usa (es el único cruce con la hoja de mensajes): el importador busca por
+  Desde el 08/12/2026 publica además la **ficha de la persona** —«ID del lead», «Universidad», «Año
+  de egreso», «Tiene bachiller», «Edad», «Grado de instrucción», «Ciclo», «Nivel del trabajo»,
+  «Notas de la ficha», «Notas de la setter», «N.º de mensajes del lead» y «Calificado por una
+  persona»— y las **tres columnas que verifican los eventos hacia Meta** («Tiene ctwa_clid»,
+  «Eventos enviados a Meta», «Estado del último envío»). Todas **al final**: el importador busca por
   el nombre del encabezado, pero desde acá no se puede comprobar que no haya además un lector
   posicional, y correr 40 columnas para ganar comodidad de lectura es un riesgo que no hace falta
-  correr. Tres cuidados. (1) **«Grado de instrucción» (`academic_status`) y «Nivel del trabajo»
+  correr — **el id también va al final**, aunque sea la columna que más se usa (es el cruce con la
+  hoja de mensajes).
+  Cinco cuidados. (1) **«Grado de instrucción» (`academic_status`) y «Nivel del trabajo»
   (`academic_level`) son dos columnas** porque son dos preguntas —qué ES hoy y qué BUSCA—, y es la
   primera la que contesta «este anuncio trae egresados de hace años»; el ciclo dice `-` en un
-  egresado, que no es que falte sino que no corresponde. (2) **El «Año de egreso» no existe en
-  ninguna columna del CRM** —no lo pregunta el formulario de Meta, ni el de TikTok, ni Avan, y
-  «Egresado» no dice desde cuándo— así que la columna sale con «sin dato» en todas las filas con
-  ficha, y eso es la respuesta correcta y no una tarea a medias: si faltara se leería como que el
-  dato se perdió, y diciéndolo es exactamente la pregunta que hay que agregarle al formulario (misma
-  decisión que las columnas de Smart+, que nacen vacías porque TikTok no expone el nivel hijo).
-  La **edad** se deriva de `birth_date` y dice «sin dato» cuando no está: no se deduce de nada.
-  (3) **Los dos textos libres van en dos columnas** —`additional_notes` lo escribe el prospecto, el
-  formulario (ahí caen las respuestas que no calzaron en ningún campo) o quien carga el lead a mano;
-  `lead_notes` es la bitácora interna, con fecha y autor de cada apunte— porque mezclados no se
-  puede saber si una frase la dijo el contacto o la escribió el equipo, que es la diferencia de la
-  que depende poder citarla en un guion. La bitácora se trae en UNA consulta para toda la hoja
-  (`notesByLead` en `#buildLeadTrail`), no una por fila, y sale completa: de una bitácora de la que
-  solo se ve el último apunte no se saca cómo se llegó ahí.
-  **Y «Motivo de la pérdida» estuvo declarada y sin escribir** desde que se creó: `row()` publicaba
+  egresado, que no es que falte sino que no corresponde. (2) **El «Año de egreso» y la «Edad» no son
+  columnas del CRM** —no los pregunta el formulario de Meta, ni el de TikTok, ni Avan, y «Egresado»
+  no dice desde cuándo— así que **se leen de lo que la persona escribió**
+  (`backend/services/leadProfileFacts.js`, puro y con test), con la mano muy corta: se exige la
+  PALABRA al lado del número («egresé el 2009», «tengo 34 años») y nunca se infiere. Sin esa regla,
+  el primer número de cuatro cifras de cualquier conversación —un monto, un código de alumno, el año
+  de una convocatoria— se publicaría como año de egreso, y de estas columnas cuelga apagar un
+  anuncio. Se lee SOLO lo que escribió el lead (sus entrantes) y lo que anotó el equipo: lo que dice
+  Avan no cuenta, porque el bot repite el dato de vuelta y tomarlo de ahí convertiría en dato propio
+  lo que el modelo pudo haber entendido mal. Un año futuro es un plan y no un egreso; «me titulé el
+  2018» no es el egreso (son dos fechas distintas); «hace 3 años» no es una edad. El orden de
+  fuentes es por confianza —`ficha` → `notas` → `mensajes`— y **viaja al lado** del dato, por la
+  misma razón que «Fuente de atribución»: un dato leído de una frase no vale lo mismo que uno
+  cargado. Lo que no se puede leer dice «sin dato». (3) **«Tiene bachiller» sí se deriva** de
+  `academic_status`, que es un catálogo cerrado: el bachiller, el titulado y el magíster lo tienen
+  por definición —no se puede ser titulado sin ser bachiller— y el estudiante y el egresado no, que
+  es justo lo que «egresado» significa en el Perú. Sin grado cargado es «sin dato» y nunca «No»: la
+  mayoría de los leads de anuncio no lo tienen, y un «No» por defecto diría que ningún lead tiene
+  bachiller. (4) **Los dos textos libres van en dos columnas** —`additional_notes` lo escribe el
+  prospecto, el formulario (ahí caen las respuestas que no calzaron en ningún campo) o quien carga
+  el lead a mano; `lead_notes` es la bitácora interna, con fecha y autor de cada apunte— porque
+  mezclados no se puede saber si una frase la dijo el contacto o la escribió el equipo, que es la
+  diferencia de la que depende poder citarla en un guion. La bitácora se trae en UNA consulta para
+  toda la hoja (`notesByLead` en `#buildLeadTrail`), no una por fila, y sale completa. Las dos dicen
+  `-` cuando están vacías y no «sin dato»: una bitácora vacía no es un dato que falte. (5) **«N.º de
+  mensajes del lead»** cuenta sus entrantes y es con lo que se decide si vale la pena abrir su
+  conversación: un lead con un solo entrante saludó y se fue. `0` es un cero de verdad; `-` es que no
+  hay ficha.
+  **«Motivo de la pérdida» estuvo declarada y sin escribir** desde que se creó: `row()` publicaba
   `lead?.loss_reason` y la consulta de `#enrichContacts()` no traía esa columna, así que la hoja
-  decía «Sin registrar» en las 450 filas descartadas o perdidas del corte del 07/12/2026 mientras
+  decía «Sin registrar» en las 511 filas descartadas o perdidas del corte del 07/12/2026 mientras
   las tarjetas del tablero mostraban sus etiquetas. Es el mismo fallo que tenían «Citas agendadas»,
   «Citas asistidas» y «Leads cobrados» hasta el 12/11/2026 y no rompe nada: una columna vacía se lee
-  como un cero. Lo que **no** es un fallo es que «Calificado» siga diciendo «Sin calificar» en casi
-  todas las filas — esa columna es `leads.qualified`, el juicio que marca una persona, y el «% de
-  calificación» de la cabecera del Setter Funnel se **deriva de la etapa** (todo lo que salió de la
-  bandeja sin descartarse), así que las dos cifras no tienen por qué coincidir y la derivada ya
-  estuvo en esta hoja diciendo «Sí» en 403 de 403 leads.
+  como un cero. (Es **un** motivo por lead y no varios: `leads.loss_reason` es una columna de
+  catálogo cerrado, así que no hay nada que separar con ` · `.)
+  **Y «Calificado» CAMBIÓ DE SIGNIFICADO el 08/12/2026** —de ahí que `LEAD_TRAIL_SCHEMA_VERSION`
+  sea 4—. Decía la marca que pone una persona (`leads.qualified`), que está vacía en casi todos los
+  leads, así que la hoja salía con «Sin calificar» en las 596 filas del corte mientras la cabecera
+  del Setter Funnel decía 7%: **dos preguntas distintas con el mismo nombre**. Ahora dice lo que
+  cuenta el tablero y la marca humana se publica en «Calificado por una persona», con sus tres
+  estados. Las series anteriores a esa fecha **no son comparables** en esa columna, que es
+  exactamente para lo que existe la versión del esquema.
+- **«Calificado» del tablero es una regla compartida** (`backend/services/boardQualification.js`,
+  su espejo `src/boardQualification.js` y un test que los compara caso por caso): el lead salió de
+  la bandeja (`nuevo`/`inbox`/`abierto`/`conversacion_abierta`) y nadie lo descartó
+  (`descartado`/`perdido`). Vivía escrita a mano dentro de `SetterFunnelView.vue` —cuatro claves en
+  un `filter`— así que ninguna otra pantalla podía decir el mismo número, y el exportable publicaba
+  la OTRA calificación con el mismo nombre de columna. El test comprueba además, **sobre el archivo
+  de la vista**, que la lista no volvió a escribirse ahí: si vuelve, el módulo deja de ser la única
+  fuente y las dos cifras se separan otra vez sin que nada falle. `boardQualified()` devuelve `null`
+  —y no `false`— sin status: un lead sin etapa no es un lead descalificado, es un dato que falta, y
+  contarlo como «no califica» sería empeorar la cifra por no saber. El denominador del porcentaje
+  son TODOS los leads recibidos, los pendientes incluidos, que es lo que permite leerlo como «de
+  todo lo que entró, esto califica».
 - **La conversación completa de cada lead se publica como una hoja y como un puente**
   (`leadMessageTrail.js` con su test, `leadMessageTrailService.js`, la hoja «Mensajes» del
   exportable y `GET /api/campaigns/lead-messages`, las dos bajo el permiso nuevo
@@ -1306,9 +1338,17 @@ antes de tocar el arranque de producción.
   en cita se contestaba abriendo fichas de una en una, y en el corte del 07/12/2026 eran 1003 leads
   en «No califica / Sin resp.».
   **No tiene tabla propia**, como Cobranzas, el Reporte de Leads y el archivo de contratos firmados:
-  son `whatsapp_messages` y `page_messages` mirados desde el trabajo de medir anuncios. Una tabla
-  paralela obligaría a escribir cada mensaje en dos lados y el día que se separaran nadie sabría
-  cuál dice la verdad.
+  son `whatsapp_messages`, `page_messages` y `lead_notes` mirados desde el trabajo de medir
+  anuncios. Una tabla paralela obligaría a escribir cada mensaje en dos lados y el día que se
+  separaran nadie sabría cuál dice la verdad.
+  **Las notas internas van como filas**, intercaladas por su fecha en la conversación: son el único
+  registro que deja una llamada telefónica —el teléfono no pasa por el sistema—, así que sin ellas
+  el hilo tiene huecos que no se pueden explicar. Van con dirección **«Interno»** y no «Saliente»,
+  que es la tercera dirección y no estaba en el pedido: el lead nunca las vio, y leerlas como algo
+  que se le dijo al cliente es el peor error posible en una hoja con la que se escriben guiones.
+  El **N.º de mensaje** cuenta dentro del lead y no dentro de la conversación: un lead puede tener
+  su `wa_id` escrito de dos formas, y dos numeraciones paralelas en la misma hoja no se leen de
+  corrido.
   El lead se resuelve **por teléfono y con los dos caminos de siempre** (la cadena exacta y después
   los últimos 9 dígitos, `phoneMatchKey`): el `wa_id` llega como lo manda Meta (`51987654321`) y el
   teléfono de la ficha como lo escribió quien llenó el formulario (`+51 987 654 321`). La cadena
@@ -1328,24 +1368,43 @@ antes de tocar el arranque de producción.
   lectura y en el sobre del puente en vez de que marketing las descubra restando filas. Mientras
   nadie cargue un lead desde un DM, publicarlas sirve para ver que existen; enlazarlas pide una
   columna que esa tabla no tiene.
-  Tres reglas de redacción. **Un saliente sin autor dice «Avan o app de WhatsApp» y nunca «el
-  bot»**: `sent_by` nulo es «no fue nadie del panel», y eso incluye el eco de un asesor contestando
-  desde WhatsApp Business (`recordOutboundEcho`) — afirmar lo primero haría pasar por automática una
-  respuesta humana, la misma convención que «Quién respondió primero». Un **audio** publica su
-  transcripción (Whisper ya la deja en `body`, ver `resolveMessageBody()`) y, cuando no se pudo
-  transcribir, dice «audio sin transcribir»: la celda vacía se lee como un mensaje sin contenido y
-  manda a buscar un fallo que no existe. Y el **anuncio de origen** sale del `referral` del PRIMER
-  mensaje y se repite en todas las filas de esa conversación, porque es un dato de la conversación
-  y no del mensaje.
-  El **alcance arranca el 07/11/2026** (`MESSAGE_TRAIL_FLOOR`, con `LEAD_MESSAGE_TRAIL_FROM` para
-  moverlo) y es un piso sobre la fecha del **mensaje**, no sobre el alta del lead: así la
-  conversación de un lead nuevo sale entera desde su primer «hola» y la de uno anterior sale cortada
-  por arriba **diciéndolo**. Por lo mismo la hoja **no recorta por el rango del informe**: el rango
-  elige los LEADS y la conversación se publica completa — recortarla por el mismo rango la dejaría
-  empezando a mitad justo en los leads viejos, que son los que se investigan. Los dos topes (filas
-  por entrega y caracteres por celda) se publican **siempre** en `limites`, no solo al chocarlos, y
-  el puente va con el sobre de `bridgeContract.js`: acá importa más que en los otros tres puentes,
-  porque una fila es un mensaje y no un lead.
+  Cuatro reglas de redacción. **«Quién lo envió» dice «Avan» solo cuando de verdad fue Avan.**
+  `sent_by` nulo significaba dos cosas que no se podían separar —el bot, y el eco de un asesor
+  contestando desde la app de WhatsApp Business (`recordOutboundEcho`)— así que cualquier pantalla
+  que nombrara al autor tenía que escribir «Avan o app de WhatsApp», que es honesto y no sirve para
+  nada. Desde el 08/12/2026 el eco se guarda con **`whatsapp_messages.outbound_via =
+  'whatsapp_app'`** y la hoja los distingue. La columna es nullable y **no se rellenó hacia atrás**:
+  los mensajes anteriores no tienen con qué distinguirse y salen como «Avan», lo que la hoja de
+  lectura dice con todas las letras — adivinarlo sería inventar el dato que la columna vino a
+  registrar (misma decisión que las columnas de Smart+, que nacen vacías).
+  Un **audio** publica su transcripción (Whisper ya la deja en `body`, ver `resolveMessageBody()`)
+  y, cuando no se pudo transcribir, dice «[audio sin transcribir]»: la celda vacía se lee como un
+  mensaje sin contenido y manda a buscar un fallo que no existe. El **ID de origen** sale del
+  `referral` del PRIMER mensaje y se repite en todas las filas de esa conversación, porque es un
+  dato de la conversación y no del mensaje — y se llama igual que en «Ruta de leads», porque dos
+  nombres para el mismo dato es como se llega a que nadie los cruce. Y **nada se recorta**: un texto
+  que no cabe en una celda de Excel (`MAX_CELL_CHARS`, 32.767, que es de Excel y no nuestro) se
+  **parte** en varias filas que conservan su número de mensaje, con «(cont.)» al final de cada trozo
+  menos el último (`splitForCells`, con un test que comprueba que lo publicado reconstruye el
+  original). Recortar era lo que hacía esta hoja al nacer, y lo que se viene a leer es lo que dijo
+  la persona: media frase no sirve.
+  El **alcance es todo el historial, sin piso** (`MESSAGE_TRAIL_FLOOR` nace vacío;
+  `LEAD_MESSAGE_TRAIL_FROM` lo pone solo para acotar una revisión puntual, y entonces el recorte se
+  declara). Un piso por defecto dejaría cortada por arriba justo la conversación de los leads
+  viejos, que son los que se investigan — y por lo mismo la hoja **no recorta por el rango del
+  informe**: el rango elige los LEADS y la conversación se publica completa. Los topes (filas por
+  entrega, filas que entran en el libro de campañas) se publican **siempre** en `limites`, no solo
+  al chocarlos, y el puente va con el sobre de `bridgeContract.js`: acá importa más que en los otros
+  tres puentes, porque una fila es un mensaje y no un lead.
+  **Pasado `MESSAGES_IN_BOOK_LIMIT` (50.000 filas) la hoja sale en un archivo aparte**,
+  `mensajes-AAAA-MM-DD.xlsx`, con el mismo corte y la misma fecha —son dos mitades de un solo
+  reporte— y el libro de campañas lo dice en su hoja de lectura. Se pide con
+  `?solo=mensajes` en la misma ruta del exportable, por el mismo camino y con el mismo reporte: con
+  un generador aparte, el archivo de mensajes podría hablar de un conjunto de leads distinto al del
+  libro y las dos mitades dejarían de explicarse entre sí. El corte es por **filas y no por bytes**
+  a propósito: el tamaño del .xlsx solo se conoce después de comprimirlo, o sea después de haber
+  armado en memoria justo lo que se quería evitar (ExcelJS no escribe en streaming y esto corre en
+  hosting compartido).
   Las dos hojas filtran por el MISMO conjunto (`visibleTrail()`, un solo sitio): con una copia en
   cada una, un filtro de campañas dejaría en «Mensajes» conversaciones de leads que la otra hoja no
   lista y no habría forma de cruzarlas — la misma regla por la que el borrado de una columna del
@@ -1646,14 +1705,68 @@ antes de tocar el arranque de producción.
   contra el que un `ctwa_clid` se atribuye al anuncio). Cruzarlos **no da error**: Meta acepta el
   evento y no lo atribuye a nada, así que la campaña sigue optimizando a ciegas y nadie se entera —
   por eso, sin el de mensajería, esa mitad queda apagada y la pantalla lo dice, en vez de enviar a
-  un destino que no sirve. **No viaja ningún importe** — Meta recibe
-  la etapa, no cuánto facturó el cliente, misma regla que el resto del sistema.
+  un destino que no sirve.
+  **El importe viaja solo en `Purchase` y desde el 08/12/2026**, por decisión de la dirección: sin
+  `value`, Meta no puede optimizar por valor y trata igual una venta de S/ 1.500 y una de S/ 8.500.
+  Hasta entonces no viajaba ninguno —la regla era la del resto del sistema: el dinero vive en
+  Finanzas, con su propio permiso— y el cambio está acotado a ese campo: sigue sin viajar nada más
+  de Finanzas (ni cuotas, ni cobrado, ni códigos). Sale de **`leads.total_amount`** —el precio
+  pactado del trato— y no de lo cobrado: Meta tiene que enterarse del valor cuando la venta se
+  cierra, y lo cobrado llega en cuotas durante meses, cuando el evento ya no se puede mandar (la
+  ventana es de 7 días). La **divisa va fija** (`PURCHASE_CURRENCY`, `PEN`) y no en una variable de
+  entorno: el importe está en soles, así que una variable solo daría la oportunidad de declarar una
+  divisa que no es la del número — y Meta no puede detectarlo, aceptaría el evento y optimizaría
+  con valores 3,7 veces más grandes. Los dos campos van **juntos o ninguno** por lo mismo. Y una
+  venta sin precio pactado se manda **sin importe** en vez de no mandarse: `Purchase` se acepta
+  igual (verificado contra Meta el 20/10/2026), y un cero diría que la venta no valió nada.
+  **Cada evento lleva `event_id`, determinista** (`eventIdFor()`: `crm-<lead>-<evento>`). Faltaba:
+  la deduplicación dependía solo de `meta_capi_events`, o sea de nuestro lado, así que un envío
+  repetido desde dos procesos —o un reenvío después de restaurar un respaldo— entraba dos veces. Es
+  la misma decisión que ya tenía la integración de TikTok. El nombre del evento se normaliza para
+  armarlo porque de un lado viene el que escribió el equipo («Venta ganada») y del otro el estándar
+  de Meta («Purchase»): el id tiene que ser estable, no legible.
+  **`QualifiedLead` se dispara desde `setQualified()`** y no desde un cambio de etapa: el
+  disparador es la columna `leads.qualified`, la marca que pone una persona, así que no pasa por el
+  mapeo de `meta_capi_stage_events` —ahí las filas son etapas— y el nombre está escrito en el
+  servicio (`QUALIFIED_LEAD_EVENT`). Lo pidió la dirección con un argumento que se sostiene solo:
+  hay muchos más calificados que citas, así que da varias señales por semana en vez de una. Va en
+  `setQualified()` y no en la ruta por la misma razón que el reporte de etapa vive en
+  `updateLeadStatus()`: es el único camino por el que se escribe esa columna. Solo la calificación
+  **positiva** —un «no califica» le diría a Meta que busque gente parecida a la que no sirve— y
+  **sin esperarla**, porque apretar una píldora en la ficha no puede quedarse esperando a la Graph
+  API. **Lo que no está verificado**: Meta documenta `QualifiedLead` para la integración de CRM
+  (`action_source: system_generated`) y con `business_messaging` su lista de nombres válidos es más
+  corta, así que puede rechazarlo. Se manda igual y el rechazo queda en `meta_capi_events` con el
+  mensaje de Meta tal cual; **no se le inventa un reemplazo** —mandarlo como `LeadSubmitted` haría
+  que la calificación y la cita contaran como el mismo evento y se perdería justo la señal nueva—.
+  `backend/scripts/auditarEventosMeta.js` (solo lee) lo avisa cuando se rechaza siempre.
+  **El `ctwa_clid` se busca primero en la FICHA** (`leads.ctwa_clid`, que `ctwaAttribution()` ya
+  escribía al nacer el lead) y solo después en el `referral` de sus mensajes. Al revés, como estaba,
+  justo el lead al que le falta la conversación —el webhook responde 200 antes de procesar, así que
+  un primer mensaje que no se guardó se llevaba el único rastro del click id— quedaba sin reportar,
+  que es para lo que esa columna existe.
+  **El informe de los envíos va en la respuesta del `GET /api/meta-capi`** (`report({ days })`) y no
+  detrás de un botón, por la misma razón que la elegibilidad de TikTok: escondido tras un clic nadie
+  lo hace, y «¿está llegando algo?» es la pregunta que hay que hacerse al abrir la pantalla. Publica
+  por tipo de evento los aceptados, los rechazados y los no enviados, con qué identificador viajó
+  cada uno, el **motivo de cada rechazo con su conteo** (y no el último: dos rechazos distintos se
+  arreglan distinto, y quedarse con el más reciente esconde el que afecta a más eventos) y la
+  cobertura del `ctwa_clid` en las fichas de los leads de anuncio de WhatsApp — que es la cifra que
+  dice si el problema es nuestro o del proveedor. Un 0% con cero leads de ese tipo se publica como
+  `null` y no como 0: «no hay con qué medirlo» no es «dejó de llegar».
+  **Y lead por lead en el exportable**: «Tiene ctwa_clid», «Eventos enviados a Meta»
+  («QualifiedLead 07/12 · LeadSubmitted 08/12», solo los que de verdad llegaron) y «Estado del
+  último envío» («Aceptado» / «Rechazado: <mensaje de Meta tal cual>» / «No enviado»). Con el
+  agregado se sabe que algo falla; con la fila se sabe de qué lead y con qué error. El mensaje de
+  Meta **no se traduce**: es lo único que dice qué corregir, y traducido no se puede buscar en su
+  documentación. Un `omitido` se nombra distinto de un rechazo —el lead no tenía atribución de Meta,
+  o la etapa no se reporta— porque tratarlo como error mandaría a arreglar algo que está bien.
   La integración quedó funcionando el **20/10/2026** con los dos canales enviando: conjunto de CRM
   (formularios) + conjunto propio de mensajería creado desde "Conectar datos > Mensajes > Página de
   Facebook", un token con los dos conjuntos asignados (se consigue generando el de la Dataset
   Quality API y marcando ambos) y el `page_id` de la Página. Dato verificado contra Meta ese día:
-  **`Purchase` se acepta sin divisa ni importe**, así que la decisión de no mandarle cifras del
-  negocio no cuesta la señal de venta.
+  **`Purchase` se acepta sin divisa ni importe**, que es lo que permite mandar sin `value` la venta
+  a la que nadie le cargó el precio en vez de inventarle un cero.
   El evento de Click-to-WhatsApp lleva además, dentro de `user_data`, el **`page_id`** (o el
   `whatsapp_business_account_id`) del conjunto al que se envía: el `ctwa_clid` identifica el clic,
   no el negocio que lo recibió, y sin eso Meta lo rechaza. Sale de `META_CAPI_PAGE_ID` o, si no

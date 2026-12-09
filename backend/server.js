@@ -3902,11 +3902,18 @@ app.get('/api/meta-capi', requireAuth, requirePermission('webhooks.view'), async
       datasetId, messagingDatasetId, accessToken, messagingAccessToken,
       messagingPageId, messagingWabaId, enabled, testEventCode, leadEventSource, version
     } = metaConversionsService.config();
-    const [mapping, events, summary, stages] = await Promise.all([
+    const [mapping, events, summary, stages, report] = await Promise.all([
       metaConversionsService.mapping(),
       metaConversionsService.recentEvents({ limit: 30 }),
       metaConversionsService.summary(),
-      metaConversionsService.availableStages()
+      metaConversionsService.availableStages(),
+      /*
+       * El informe de 30 días por tipo de evento, con los rechazos y su motivo
+       * y la cobertura del `ctwa_clid`. Va en la MISMA respuesta y no detrás de
+       * un botón: es la pregunta que hay que hacerse al abrir la pantalla, y
+       * escondida detrás de un clic nadie la hace.
+       */
+      metaConversionsService.report({ days: 30 })
     ]);
 
     res.json({
@@ -3930,7 +3937,8 @@ app.get('/api/meta-capi', requireAuth, requirePermission('webhooks.view'), async
       // Todas las etapas de los dos tableros, para poder mapear las que falten.
       stages,
       events,
-      summary
+      summary,
+      report
     });
   } catch (error) {
     console.error('❌ Error al leer la configuración de conversiones de Meta:', error);
@@ -5679,9 +5687,32 @@ app.get('/api/campaigns/performance/export', requireAuth, requirePermission('cam
      */
     const includeMessages = !!req.user.permissions?.includes('campaigns.messages');
 
-    const { workbook, filename } = await campaignExportService.buildWorkbook({
-      from, to, campaignIds: ids, includeMessages
+    /*
+     * `?solo=mensajes` entrega únicamente `mensajes-AAAA-MM-DD.xlsx`.
+     *
+     * Hace falta porque una sola respuesta HTTP no puede traer dos archivos sin
+     * comprimirlos en un zip, y un zip es una pieza más que puede fallar entre
+     * el servidor y el Excel de quien lo abre. Cuando los mensajes no entran en
+     * el libro de campañas, ese libro lo dice en su hoja de lectura y además
+     * viaja el nombre del segundo archivo en una cabecera, así que la pantalla
+     * puede ofrecerlo sin que nadie tenga que adivinar que existe.
+     */
+    const onlyMessages = req.query.solo === 'mensajes';
+    if (onlyMessages && !includeMessages) {
+      return res.status(403).json({
+        error: 'No tienes permiso para exportar las conversaciones de los leads.',
+        details: 'Hace falta el permiso "campaigns.messages": son conversaciones privadas de clientes.'
+      });
+    }
+
+    const { workbook, filename, messagesFile } = await campaignExportService.buildWorkbook({
+      from, to, campaignIds: ids, includeMessages, onlyMessages
     });
+
+    if (messagesFile) {
+      // Para que la pantalla pueda ofrecer la descarga del segundo archivo.
+      res.setHeader('X-Mensajes-Aparte', messagesFile.filename);
+    }
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     await workbook.xlsx.write(res);

@@ -21,53 +21,67 @@
  * agrega una, igual que `LEAD_TRAIL_SCHEMA_VERSION` y que los esquemas de
  * `bridgeContract.js`: un campo nuevo no rompe a nadie, uno que empieza a
  * contar otra cosa sí.
+ *
+ * 2 (08/12/2026): la hoja pasó a llevar el número de mensaje dentro de la
+ * conversación, el teléfono de la ficha, la etapa del lead y las notas
+ * internas como filas, y «Dirección» dejó de decir "Entrante (lead)" para
+ * decir "Entrante". Nada de eso es un campo nuevo: son columnas que ya existían
+ * y ahora dicen otra cosa.
  */
-export const LEAD_MESSAGES_SCHEMA_VERSION = 1;
+export const LEAD_MESSAGES_SCHEMA_VERSION = 2;
 
 /**
- * Desde cuándo se publican mensajes.
+ * Piso opcional sobre la fecha de los mensajes.
  *
- * Es el alcance que pidió la dirección el 07/12/2026 y es un PISO sobre la
- * fecha del MENSAJE, no sobre el alta del lead: así la conversación de un lead
- * nuevo sale entera desde su primer «hola», y de uno viejo sale el tramo que
- * cae dentro del piso — con el aviso de que hay mensajes anteriores que no se
- * publicaron. Un recorte sin aviso es el fallo que este repositorio ya arregló
- * tres veces (ver `bridgeContract.js`): "están todos" y "están todos los que
- * miré" se escriben igual en la pantalla, y de esa diferencia cuelga leer una
- * conversación entera o la mitad creyendo que es entera.
+ * **Vacío por defecto, o sea sin piso**: el alcance que pidió la dirección el
+ * 08/12/2026 es "todos los leads que están en «Ruta de leads», con TODO su
+ * historial, desde el primer mensaje", y un piso por defecto dejaría cortada
+ * por arriba justo la conversación de los leads viejos — que son los que se
+ * están investigando. La variable queda para poder acotar una revisión puntual
+ * en un entorno chico; cuando está puesta, el recorte se declara en los avisos
+ * en vez de ocurrir en silencio (ver `bridgeContract.js`).
  */
-export const MESSAGE_TRAIL_FLOOR = process.env.LEAD_MESSAGE_TRAIL_FROM || '2026-11-07';
+export const MESSAGE_TRAIL_FLOOR = process.env.LEAD_MESSAGE_TRAIL_FROM || null;
 
 /**
  * Tope de filas de una entrega, y de lo que se lee de la base.
  *
- * Una conversación son decenas de mensajes, así que esto crece mucho más
- * rápido que el funnel: 2.723 mensajes en un mes de 258 contactos, y el
- * alcance pedido son todos los leads desde noviembre.
- *
- * 30.000 y no «todo»: el libro se arma **entero en memoria** (ExcelJS no
- * escribe en streaming) y esto corre en hosting compartido, así que sin tope un
- * rango largo no devuelve una hoja grande sino un proceso muerto a mitad de la
- * descarga — y un exportable que a veces no sale es peor que uno que sale
- * diciendo qué le falta. Al ritmo medido, 30.000 filas son casi un año de
- * conversación.
+ * El libro se arma **entero en memoria** (ExcelJS no escribe en streaming) y
+ * esto corre en hosting compartido, así que sin tope un rango largo no devuelve
+ * una hoja grande sino un proceso muerto a mitad de la descarga — y un
+ * exportable que a veces no sale es peor que uno que sale diciendo qué le
+ * falta. Al ritmo medido (2.723 mensajes en un mes de 258 contactos), 120.000
+ * filas son varios años de conversación.
  *
  * El tope se publica SIEMPRE en `limites` —no solo cuando se choca— porque un
  * límite que se descubre al chocarlo es un límite indocumentado, y cuando de
  * verdad recorta se dice con los dos números (ver `listCapNotice`).
  */
-export const MAX_MESSAGE_ROWS = 30000;
+export const MAX_MESSAGE_ROWS = 120000;
 
 /**
- * Tope de caracteres de la celda de texto.
+ * Hasta cuántas filas de mensajes entran en el MISMO libro del exportable.
  *
- * Excel no admite más de 32.767 en una celda, pero el tope real es de lectura:
- * un mensaje de este funnel son dos líneas, y lo que llega acá con 4.000
- * caracteres es el bloque de respuestas de un formulario o un documento
- * pegado. Se recorta DICIÉNDOLO, con el largo original al lado: una celda que
- * termina a mitad de frase sin avisar se lee como el mensaje completo.
+ * Pasado esto la hoja sale en un archivo aparte (`mensajes-AAAA-MM-DD.xlsx`,
+ * con el mismo corte), que es lo que pidió la dirección para que el archivo de
+ * campañas no pase de 20 MB. El corte es por filas y no por bytes a propósito:
+ * el tamaño del .xlsx solo se conoce después de comprimirlo, o sea después de
+ * haber armado en memoria justo lo que se quería evitar.
  */
-export const MAX_TEXT_CHARS = 4000;
+export const MESSAGES_IN_BOOK_LIMIT = 50000;
+
+/**
+ * Tope de caracteres de una celda de Excel. Es de Excel, no nuestro.
+ *
+ * Un texto más largo no se recorta: se **parte** en varias filas con el mismo
+ * número de mensaje (ver `splitForCells`). Recortar era lo que hacía esta hoja
+ * hasta el 08/12/2026 y la dirección pidió lo contrario — con razón: lo que se
+ * viene a leer es lo que dijo la persona, y media frase no sirve.
+ */
+export const MAX_CELL_CHARS = 32767;
+
+/** Lo que se reserva para el marcador de continuación al partir una celda. */
+const CONT_MARK = ' (cont.)';
 
 /** El canal por el que llegó el mensaje, como se escribe en la hoja. */
 export const CHANNEL_LABELS = {
@@ -100,6 +114,9 @@ export const MESSAGE_TYPE_LABELS = {
   unsupported: 'No soportado'
 };
 
+/** El tipo de una fila que no es un mensaje sino un apunte del equipo. */
+export const INTERNAL_NOTE_TYPE = 'Nota interna';
+
 /** El placeholder que queda cuando un audio no se pudo transcribir. */
 const AUDIO_PLACEHOLDER = '[Audio]';
 
@@ -121,25 +138,47 @@ export function messageTypeLabel(type) {
 /**
  * Quién escribió el mensaje.
  *
- * La regla que importa es la del saliente SIN autor, y es la misma que ya
- * gobierna "Quién respondió primero" en la ruta de leads: `sent_by` nulo **no
- * es "el bot"**. Puede ser Avan o el eco de un asesor contestando desde la app
- * de WhatsApp Business (ver `recordOutboundEcho`), y afirmar lo primero haría
- * pasar por automática una respuesta humana — que es justo la distinción de la
- * que cuelga saber si al lead lo atendió alguien.
+ * `sent_by` nulo es "no fue nadie del panel", y eso incluye dos cosas: a Avan
+ * —que es el caso normal— y el eco de un asesor contestando desde la app de
+ * WhatsApp Business (`recordOutboundEcho`). Desde el 08/12/2026 se pueden
+ * distinguir: el eco se guarda con `outbound_via = 'whatsapp_app'`, así que
+ * esta función dice "Avan" solo cuando de verdad fue Avan.
  *
- * Una plantilla sin autor sí se puede nombrar: el tipo de mensaje lo dice.
+ * Los mensajes anteriores a esa columna no tienen con qué distinguirse y se
+ * escriben como "Avan": es lo que pidió la dirección y es lo más probable, pero
+ * queda dicho en la hoja de lectura — afirmarlo sin decirlo haría pasar por
+ * automática alguna respuesta humana vieja.
+ *
+ * `Sistema` queda para una fila que no la mandó ni una persona ni Avan. Hoy no
+ * se produce ninguna: todo saliente automático lo manda Avan.
  */
-export function senderLabel({ direction, sentByName = null, messageType = null } = {}) {
+export function senderLabel({
+  direction,
+  sentByName = null,
+  messageType = null,
+  outboundVia = null
+} = {}) {
+  if (direction === 'internal') return sentByName || 'Equipo';
   if (direction !== 'outbound') return 'Lead';
   if (sentByName) return sentByName;
+  if (outboundVia === 'whatsapp_app') return 'App de WhatsApp Business';
+  if (outboundVia === 'system') return 'Sistema';
   if (messageType === 'template') return 'Plantilla';
-  return 'Avan o app de WhatsApp';
+  return 'Avan';
 }
 
-/** Entrante o saliente, con quién es quién escrito al lado. */
+/**
+ * Entrante, saliente o interno.
+ *
+ * `Interno` es la tercera y no está en el pedido porque ahí la columna tenía
+ * dos valores: una nota del equipo **no es un saliente**. El lead nunca la vio,
+ * y escribirla como saliente haría leer como "se le dijo esto al cliente" algo
+ * que nadie le dijo — que en una hoja con la que se escriben guiones es el peor
+ * error posible.
+ */
 export function directionLabel(direction) {
-  return direction === 'outbound' ? 'Saliente' : 'Entrante (lead)';
+  if (direction === 'internal') return 'Interno';
+  return direction === 'outbound' ? 'Saliente' : 'Entrante';
 }
 
 /**
@@ -153,13 +192,13 @@ export function directionLabel(direction) {
  * dicen igual, nombrando el archivo cuando se cacheó, porque "mandó un
  * documento" es un hecho de la conversación y no un hueco.
  *
- * Y el recorte se declara (ver `MAX_TEXT_CHARS`).
+ * Los emojis viajan tal cual: son parte de lo que dijo la persona.
  */
 export function messageText({ messageType = null, body = null, mediaFilename = null } = {}) {
   const text = body == null ? '' : String(body);
 
   if (messageType === 'audio' && (!text || text === AUDIO_PLACEHOLDER)) {
-    return 'audio sin transcribir';
+    return '[audio sin transcribir]';
   }
   if (!text) {
     return mediaFilename ? `sin texto (archivo: ${mediaFilename})` : 'sin texto';
@@ -167,14 +206,27 @@ export function messageText({ messageType = null, body = null, mediaFilename = n
   if (MEDIA_PLACEHOLDERS.has(text) && mediaFilename) {
     return `${text} (archivo: ${mediaFilename})`;
   }
-  return truncateText(text);
+  return text;
 }
 
-/** Recorta diciendo que recortó y cuánto medía el original. */
-export function truncateText(text) {
+/**
+ * Parte un texto en los trozos que caben en una celda de Excel.
+ *
+ * **Nada se recorta.** Cada trozo menos el último lleva " (cont.)" al final,
+ * y el servicio los publica como filas con el MISMO número de mensaje: así se
+ * ve que son el mismo mensaje partido y no dos mensajes. Devuelve siempre al
+ * menos un trozo, para que un texto vacío no haga desaparecer la fila.
+ */
+export function splitForCells(text, limit = MAX_CELL_CHARS) {
   const value = String(text ?? '');
-  if (value.length <= MAX_TEXT_CHARS) return value;
-  return `${value.slice(0, MAX_TEXT_CHARS)}… [recortado: el mensaje completo tiene ${value.length} caracteres]`;
+  const corte = limit - CONT_MARK.length;
+  if (value.length <= limit) return [value];
+
+  const trozos = [];
+  for (let i = 0; i < value.length; i += corte) {
+    trozos.push(value.slice(i, i + corte));
+  }
+  return trozos.map((trozo, i) => (i < trozos.length - 1 ? `${trozo}${CONT_MARK}` : trozo));
 }
 
 /**
@@ -188,7 +240,8 @@ export function truncateText(text) {
  *
  * `source_id` y no `source_url`: es el valor que se compara dígito por dígito
  * contra el Administrador de anuncios, el mismo con el que `campaign_ads`
- * enlaza el anuncio (ver `META_FORM_SPEC`).
+ * enlaza el anuncio (ver `META_FORM_SPEC`) y el mismo que publica la columna
+ * «ID de origen» de «Ruta de leads».
  */
 export function referralAdId(referral) {
   if (!referral) return null;
@@ -198,28 +251,4 @@ export function referralAdId(referral) {
   }
   const id = ref?.source_id ?? ref?.sourceId ?? null;
   return id == null || id === '' ? null : String(id);
-}
-
-/**
- * La edad de un lead a partir de su fecha de nacimiento.
- *
- * `leads.birth_date` es un **varchar** —lo escribió quien cargó la ficha— así
- * que lo que no se pueda leer como fecha devuelve `null` y la hoja escribe
- * "sin dato": calcular una edad a partir de "no sé" es afirmar un dato que
- * nadie dio, y de la edad cuelga la segmentación del anuncio.
- *
- * Se compara por año, mes y día en lugar de dividir milisegundos: los años
- * bisiestos hacen que la división se equivoque en el cumpleaños, que es el
- * único día en que el resultado cambia.
- */
-export function ageFrom(birthDate, today = new Date()) {
-  if (!birthDate) return null;
-  const [y, m, d] = String(birthDate).slice(0, 10).split('-').map(Number);
-  if (!y || !m || !d || m > 12 || d > 31) return null;
-
-  let age = today.getFullYear() - y;
-  const cumplioYa = today.getMonth() + 1 > m || (today.getMonth() + 1 === m && today.getDate() >= d);
-  if (!cumplioYa) age -= 1;
-  // Una edad fuera de lo posible es una fecha mal cargada, no una persona.
-  return age >= 10 && age <= 100 ? age : null;
 }

@@ -16,6 +16,19 @@ import { lossStage, tallyLossStages } from './lossStage.js';
 import { tallyViabilityBands, viabilityBand } from './viabilityBand.js';
 import { meetingQuality, tallyMeetingQuality } from './meetingQuality.js';
 import { percentile } from './reportPeriod.js';
+import { boardQualified } from './boardQualification.js';
+import { leadProfileFacts } from './leadProfileFacts.js';
+
+/**
+ * Tope de mensajes entrantes que se leen para extraer el año de egreso y la
+ * edad de las palabras del lead.
+ *
+ * Se leen los más antiguos primero porque esos datos se dicen al principio de
+ * la conversación. El tope existe porque esto corre dentro del exportable, que
+ * se arma entero en memoria: sin él, un historial largo no da una hoja grande
+ * sino un proceso muerto a mitad de la descarga.
+ */
+const LEAD_WORDS_ROW_CAP = 60000;
 
 /**
  * Campañas de marketing digital: definición manual (nombre, presupuesto,
@@ -1148,17 +1161,108 @@ export class CampaignService {
       [...contacts, ...organicos].map((c) => c.lead?.id).filter(Boolean)
     )];
     const notesByLead = new Map();
+    const metaEventsByLead = new Map();
     if (todosLosLeads.length) {
-      const notes = await db('lead_notes')
-        .whereIn('lead_id', todosLosLeads)
-        .orderBy([{ column: 'lead_id' }, { column: 'created_at' }, { column: 'id' }])
-        .select('lead_id', 'body', 'author_name', 'created_at');
+      const [notes, capiEvents] = await Promise.all([
+        db('lead_notes')
+          .whereIn('lead_id', todosLosLeads)
+          .orderBy([{ column: 'lead_id' }, { column: 'created_at' }, { column: 'id' }])
+          .select('lead_id', 'body', 'author_name', 'created_at'),
+        /*
+         * Los eventos que se le mandaron a Meta por cada lead
+         * (`meta_capi_events`). La hoja los publica para que marketing pueda
+         * verificar la integración **lead por lead** en vez de pedirle a TI una
+         * tabla agregada: con el agregado se sabe que algo falla, con la fila se
+         * sabe de qué lead y con qué mensaje de error.
+         *
+         * Se lee la bitácora y no se recalcula nada: lo que vale es lo que de
+         * verdad viajó, no lo que debería haber viajado.
+         */
+        this.#metaCapiEvents(todosLosLeads)
+      ]);
       for (const note of notes) {
         const previas = notesByLead.get(note.lead_id) || [];
         previas.push(note);
         notesByLead.set(note.lead_id, previas);
       }
+      for (const [leadId, info] of capiEvents) metaEventsByLead.set(leadId, info);
     }
+
+    /*
+     * Cuántos mensajes escribió cada lead. Es el dato con el que marketing
+     * decide si vale la pena abrir su conversación en la hoja «Mensajes»: un
+     * lead con un solo entrante es alguien que saludó y se fue.
+     *
+     * Se cuenta por CONTACTO en una consulta agrupada —una fila por `wa_id`, no
+     * una por mensaje— y se mapea al lead en JavaScript con los dos caminos de
+     * siempre (la cadena exacta y los últimos 9 dígitos): el `wa_id` y el
+     * teléfono de la ficha se escriben distinto, y comparados tal cual el
+     * conteo saldría cero justo en los leads de formulario.
+     */
+    const [inboundByContact, inboundBodies] = await Promise.all([
+      db('whatsapp_messages')
+        .where('direction', 'inbound')
+        .groupBy('wa_id')
+        .select('wa_id')
+        .count('* as n'),
+      /*
+       * Y las PALABRAS del lead, que es de donde se leen el año de egreso y la
+       * edad (ver `leadProfileFacts.js`): no están en ninguna columna del CRM y
+       * sí en lo que la persona escribió.
+       *
+       * Solo los ENTRANTES: lo que dice Avan no cuenta, porque el bot repite el
+       * dato de vuelta ("perfecto, egresaste el 2009") y leerlo de ahí
+       * convertiría en dato propio lo que el modelo pudo haber entendido mal.
+       *
+       * De los más ANTIGUOS a los más nuevos y con un tope: estos datos se
+       * dicen al principio de la conversación, así que si algo tiene que
+       * faltar es el final. El tope es lo que mantiene acotado el exportable —
+       * una fila por mensaje de todo el historial no cabe en memoria en
+       * hosting compartido.
+       */
+      db('whatsapp_messages')
+        .where('direction', 'inbound')
+        .whereNotNull('body')
+        .orderBy([{ column: 'received_at', order: 'asc' }, { column: 'id', order: 'asc' }])
+        .limit(LEAD_WORDS_ROW_CAP)
+        .select('wa_id', 'body')
+    ]);
+
+    const inboundExact = new Map();
+    const inboundByKey = new Map();
+    for (const fila of inboundByContact) {
+      const n = Number(fila.n || 0);
+      inboundExact.set(String(fila.wa_id).trim(), n);
+      const key = phoneMatchKey(fila.wa_id);
+      if (key) inboundByKey.set(key, (inboundByKey.get(key) || 0) + n);
+    }
+    const inboundCountFor = (lead) => {
+      if (!lead) return null;
+      const exacto = inboundExact.get(String(lead.phone || '').trim());
+      if (exacto != null) return exacto;
+      const key = phoneMatchKey(lead.phone);
+      return (key && inboundByKey.get(key)) || 0;
+    };
+
+    // Las palabras de cada contacto, indexadas por los dos caminos de siempre:
+    // la cadena exacta del `wa_id` y los últimos 9 dígitos.
+    const wordsExact = new Map();
+    const wordsByKey = new Map();
+    for (const fila of inboundBodies) {
+      const texto = String(fila.body || '').trim();
+      if (!texto) continue;
+      const exacto = String(fila.wa_id).trim();
+      wordsExact.set(exacto, `${wordsExact.get(exacto) || ''} ${texto}`);
+      const key = phoneMatchKey(fila.wa_id);
+      if (key) wordsByKey.set(key, `${wordsByKey.get(key) || ''} ${texto}`);
+    }
+    const wordsFor = (lead) => {
+      if (!lead) return null;
+      const exacto = wordsExact.get(String(lead.phone || '').trim());
+      if (exacto) return exacto;
+      const key = phoneMatchKey(lead.phone);
+      return (key && wordsByKey.get(key)) || null;
+    };
 
     const row = (c) => {
       const campaign = campaignByAd.get(c.sourceId) || null;
@@ -1201,6 +1305,36 @@ export class CampaignService {
         // publican en dos columnas (ver la consulta de `lead_notes`).
         additionalNotes: lead?.additional_notes || null,
         setterNotes: lead ? notesByLead.get(lead.id) || [] : [],
+        // Cuántos mensajes escribió. `null` sin ficha: no hay conversación que
+        // contar, que es distinto de una conversación vacía.
+        inboundMessages: inboundCountFor(lead),
+        /*
+         * Los tres datos que no son columna del CRM —año de egreso, edad y si
+         * tiene bachiller— leídos de la ficha, de las notas y de las palabras
+         * del propio lead, en ese orden de confianza. La fuente de cada uno
+         * viaja al lado: un dato leído de una frase no vale lo mismo que uno
+         * cargado, y sin decirlo la hoja afirmaría una edad sin dejar
+         * comprobar cómo se llegó a ella.
+         */
+        ...leadProfileFacts({
+          academicStatus: lead?.academic_status || null,
+          birthDate: lead?.birth_date || null,
+          notes: [
+            lead?.additional_notes || '',
+            ...(notesByLead.get(lead?.id) || []).map((n) => n.body || '')
+          ].join(' '),
+          ownText: wordsFor(lead)
+        }),
+        /*
+         * La verificación de la integración con Meta, lead por lead: si tiene
+         * el click id del anuncio guardado, qué eventos se le mandaron y cómo
+         * salió el último. Sin el click id no hay conjunto de datos ni
+         * configuración que arregle la mitad de Click-to-WhatsApp, así que es
+         * lo primero que hay que poder mirar.
+         */
+        hasCtwaClid: !!(lead?.ctwa_clid && String(lead.ctwa_clid).trim()),
+        metaEvents: lead ? (metaEventsByLead.get(lead.id)?.enviados || []) : [],
+        metaLastAttempt: lead ? (metaEventsByLead.get(lead.id)?.ultimo || null) : null,
 
         // ── De dónde salió ──
         platform: origin.platform,
@@ -1275,9 +1409,26 @@ export class CampaignService {
         firstResponseBy: c.firstResponseBy,
         firstResponseIsHuman: c.firstResponseIsHuman,
         humanFirstResponseMinutes: c.humanFirstResponseMinutes,
-        // Tres estados: `null` es "sin calificar", y se escribe con todas las
-        // letras para que ningún importador lo lea como un "No".
-        qualified: c.setterQualified,
+        /*
+         * «Calificado», en sus DOS versiones, que son dos preguntas distintas
+         * que hasta el 08/12/2026 tenían el mismo nombre:
+         *
+         *  - `qualified` se **deriva de la etapa** (`boardQualified`): el lead
+         *    salió de la bandeja y nadie lo descartó. Es exactamente lo que
+         *    cuenta el «% de calificación» de la cabecera del Setter Funnel, y
+         *    la dirección pidió que esta columna diga ese dato — la hoja
+         *    publicaba la otra y decía «Sin calificar» en las 596 filas
+         *    mientras el tablero decía 7%.
+         *  - `setterQualified` es la **marca que pone una persona**
+         *    (`leads.qualified`, tres estados). Se sigue publicando en su
+         *    propia columna: es el juicio sobre si el contacto sirve, y es el
+         *    que mide si el equipo está haciendo ese trabajo.
+         *
+         * Las dos y no una: con la derivada sola se pierde el juicio humano, y
+         * con la marca sola la hoja no cuadra con la pantalla.
+         */
+        qualified: boardQualified(lead?.status),
+        setterQualified: c.setterQualified,
         // Agendada y asistida son dos columnas y no una: de la segunda cuelga
         // si el público del anuncio de verdad se presenta.
         meetingAttendance: c.meetingAttendance,
@@ -1337,6 +1488,44 @@ export class CampaignService {
     return [...contacts, ...organicos]
       .sort((x, y) => new Date(y.firstMessageAt) - new Date(x.firstMessageAt))
       .map(row);
+  }
+
+  /**
+   * Los eventos de Conversions API de cada lead, leídos de la bitácora.
+   *
+   * Devuelve, por lead, los que de verdad se **enviaron** (con su fecha, para
+   * poder escribirlos como «QualifiedLead 07/12 · LeadSubmitted 08/12») y el
+   * **último intento** de cualquier estado, que es el que contesta "¿y por qué
+   * no llegó?". Son dos cosas distintas y se publican en dos columnas: una
+   * lista de enviados sin el último intento al lado esconde el rechazo, y un
+   * estado sin la lista no dice qué sí llegó.
+   *
+   * Sobrevive a que las tablas de CAPI no existan en ese entorno (mismo cuidado
+   * que `financeOptionService`): el exportable tiene que salir igual — el gasto
+   * y las ventas no dependen de esta integración.
+   */
+  async #metaCapiEvents(leadIds) {
+    const porLead = new Map();
+    try {
+      const filas = await db('meta_capi_events')
+        .whereIn('lead_id', leadIds)
+        .orderBy([{ column: 'lead_id' }, { column: 'created_at' }, { column: 'id' }])
+        .select('lead_id', 'event_name', 'state', 'reason', 'created_at');
+
+      for (const fila of filas) {
+        const info = porLead.get(fila.lead_id) || { enviados: [], ultimo: null };
+        if (fila.state === 'enviado') {
+          info.enviados.push({ eventName: fila.event_name, at: fila.created_at });
+        }
+        // El último por fecha: la consulta ya viene ordenada ascendente, así
+        // que el último que se ve es el más reciente.
+        info.ultimo = { state: fila.state, reason: fila.reason, at: fila.created_at };
+        porLead.set(fila.lead_id, info);
+      }
+    } catch (error) {
+      console.warn('⚠️ [Campañas] No se pudieron leer los eventos de Meta:', error.message);
+    }
+    return porLead;
   }
 
   /**

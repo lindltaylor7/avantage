@@ -1251,6 +1251,7 @@ import FunnelPageBar from '../components/FunnelPageBar.vue';
 import OverflowMenu from '../components/OverflowMenu.vue';
 // El catálogo de motivos y qué etapa los admite, el mismo para los dos tableros.
 import { acceptsLossReason } from '../lossReason.js';
+import { boardQualificationRate } from '../boardQualification.js';
 import { needsFirstResponse, waitingLabel } from '../leadFirstResponse.js';
 import BulkLeadTeamModal from '../components/BulkLeadTeamModal.vue';
 import MeetingModal from '../components/MeetingModal.vue';
@@ -1686,16 +1687,21 @@ const scheduledAppointmentsCount = computed(() => {
   return leads.value.filter(l => l.status === 'cita_agendada').length;
 });
 
-const qualificationRate = computed(() => {
-  if (leads.value.length === 0) return 0;
-  const qualified = leads.value.filter(l =>
-    l.status !== 'conversacion_abierta' &&
-    l.status !== 'nuevo' &&
-    l.status !== 'descartado' &&
-    l.status !== 'perdido'
-  ).length;
-  return Math.round((qualified / leads.value.length) * 100);
-});
+/*
+ * El «% de calificación» de la cabecera: los leads que salieron de la bandeja
+ * y nadie descartó.
+ *
+ * La regla vivía acá, como cuatro claves en un `filter`, así que ninguna otra
+ * pantalla podía decir el mismo número — y el exportable de Campañas publicaba
+ * una columna llamada «Calificado» con la OTRA calificación (la marca que pone
+ * una persona, vacía en casi todos los leads). De ahí salía que el tablero
+ * dijera 7% y la hoja «Sin calificar» en las 596 filas. Ahora la regla es
+ * `src/boardQualification.js`, con su espejo en el backend y un test que los
+ * compara.
+ */
+const qualificationRate = computed(
+  () => boardQualificationRate(leads.value.map(l => l.status))
+);
 
 /**
  * Las cifras de la cabecera, en el orden en que se muestran.

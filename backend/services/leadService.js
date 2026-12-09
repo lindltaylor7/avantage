@@ -1087,13 +1087,37 @@ export class LeadService {
     if (!lead) return null;
 
     const empty = value === null || value === undefined || value === '';
+    const qualifiedAt = empty ? null : new Date();
     await db('leads').where({ id }).update({
       qualified: empty ? null : !!value,
-      qualified_at: empty ? null : new Date(),
+      qualified_at: qualifiedAt,
       // Sin autor cuando se borra la marca: lo que no está calificado no lo
       // calificó nadie.
       qualified_by: empty ? null : (actor?.id || null)
     });
+
+    /*
+     * Y se le avisa a Meta que este lead calificó (`QualifiedLead`).
+     *
+     * Va acá y no en la ruta por la misma razón que el reporte de etapa vive en
+     * `updateLeadStatus()`: este es el único camino por el que se escribe
+     * `leads.qualified`, así que puesto en la ruta el segundo camino que
+     * aparezca se olvida. Es la señal que la dirección pidió el 08/12/2026 —hay
+     * muchos más calificados que citas, así que le da a Meta varias por semana
+     * en vez de una—.
+     *
+     * Solo la calificación POSITIVA: un "no califica" le diría a Meta que
+     * busque gente parecida a la que no sirve. Y **no se espera**: es una
+     * llamada HTTP a la Graph API y apretar una píldora en la ficha no puede
+     * quedarse esperando a que Meta responda; el servicio se traga sus errores
+     * y deja el intento en `meta_capi_events`, que es donde se revisa.
+     */
+    if (!empty && !!value) {
+      void this.metaConversions.reportQualifiedLead(
+        { ...lead, qualified: true, qualified_at: qualifiedAt },
+        { qualifiedAt }
+      );
+    }
 
     return this.getLeadById(id);
   }

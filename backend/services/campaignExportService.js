@@ -3,7 +3,12 @@ import { levelLabel } from './smartPlusLevel.js';
 import { LOSS_STAGE_LABELS } from './lossStage.js';
 import { lossReasonLabel } from './lossReason.js';
 import { MEETING_QUALITY_LABELS } from './meetingQuality.js';
-import { LEAD_MESSAGES_SCHEMA_VERSION, MESSAGE_TRAIL_FLOOR, ageFrom, truncateText } from './leadMessageTrail.js';
+import {
+  LEAD_MESSAGES_SCHEMA_VERSION,
+  MESSAGES_IN_BOOK_LIMIT,
+  MAX_CELL_CHARS,
+  MESSAGE_TRAIL_FLOOR
+} from './leadMessageTrail.js';
 
 /**
  * Exporta el rendimiento de campañas a un libro de Excel (.xlsx) con una hoja
@@ -83,6 +88,12 @@ const DEC_FMT = '#,##0.00';
 const DATE_FMT = 'dd/mm/yyyy';
 const DATETIME_FMT = 'dd/mm/yyyy hh:mm';
 /*
+ * Con segundos, para la hoja de mensajes. En una conversación con el bot hay
+ * varios mensajes en el mismo minuto —el buffer agrupa burbujas— así que sin
+ * los segundos el orden de la hoja no se puede comprobar contra el CRM.
+ */
+const DATETIME_SEC_FMT = 'dd/mm/yyyy hh:mm:ss';
+/*
  * Formato de TEXTO para las columnas de identificadores. Los ids de Meta y de
  * TikTok tienen 15 a 17 dígitos: leídos como número, Excel les cambia los
  * últimos dígitos y los muestra en notación científica ("1,20223e+16"), y el
@@ -125,8 +136,21 @@ const TEXT_FMT = '@';
  *          leyó como "No" en 450 de 450 filas;
  *        · la primera respuesta sale de la ficha del lead y se publica
  *          además quién contestó y el tiempo de la respuesta humana.
+ *
+ *   4 — 08/12/2026. **"Calificado" cambió de significado**: decía la marca que
+ *        pone una persona (`leads.qualified`), vacía en casi todos los leads,
+ *        así que la hoja salía con "Sin calificar" en las 596 filas del corte
+ *        mientras la cabecera del Setter Funnel decía 7% — dos preguntas
+ *        distintas con el mismo nombre. Ahora dice lo que cuenta el tablero
+ *        (`boardQualified()`: el lead salió de la bandeja y nadie lo
+ *        descartó), que es con lo que marketing compara contra la pantalla, y
+ *        la marca de la persona se publica aparte en "Calificado por una
+ *        persona". Las series anteriores a esta fecha NO son comparables en
+ *        esa columna, que es exactamente para lo que existe esta versión.
+ *        Todo lo demás de esta vuelta son columnas que se agregan y no
+ *        hubiera hecho subir el número.
  */
-export const LEAD_TRAIL_SCHEMA_VERSION = 3;
+export const LEAD_TRAIL_SCHEMA_VERSION = 4;
 
 /** Cómo se nombra en la hoja cada método de emparejamiento. */
 const ATTRIBUTION_METHOD_LABELS = {
@@ -168,6 +192,30 @@ function toLocalDateTime(value) {
   return new Date(
     Number(parts.year), Number(parts.month) - 1, Number(parts.day),
     Number(parts.hour), Number(parts.minute)
+  );
+}
+
+/**
+ * Igual que `toLocalDateTime` pero conservando los SEGUNDOS.
+ *
+ * Hace falta para la hoja de mensajes y no en el resto del libro: ahí cada fila
+ * es un mensaje y hay varios por minuto (el buffer del bot agrupa burbujas),
+ * así que una marca truncada al minuto deja filas que no se pueden ordenar ni
+ * comprobar contra el CRM. Son dos funciones y no una con un parámetro porque
+ * el resto del libro tiene que seguir mostrando lo que mostraba.
+ */
+function toLocalDateTimeSec(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Lima',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  }).formatToParts(date).reduce((acc, p) => { acc[p.type] = p.value; return acc; }, {});
+  return new Date(
+    Number(parts.year), Number(parts.month) - 1, Number(parts.day),
+    Number(parts.hour), Number(parts.minute), Number(parts.second)
   );
 }
 
@@ -616,6 +664,23 @@ function leadTrailColumns(currency) {
     { header: 'ID del lead', key: 'leadId', width: 12, fmt: TEXT_FMT },
     { header: 'Universidad', key: 'university', width: 32 },
     /*
+     * El AÑO de egreso y la EDAD no son columnas del CRM: ni el formulario de
+     * Meta ni el de TikTok los preguntan, Avan tampoco, y `academic_status`
+     * dice "Egresado" sin decir desde cuándo. Se leen de lo que la persona
+     * escribió —"egresé el 2009", "tengo 34 años"— con la mano muy corta:
+     * se exige la palabra al lado del número y nunca se infiere (ver
+     * `leadProfileFacts.js`). Lo que no se puede leer dice "sin dato", y la
+     * hoja de lectura explica de dónde salió cada uno.
+     *
+     * «Tiene bachiller» sí se deriva de un dato cargado y cerrado
+     * (`academic_status`): el bachiller, el titulado y el magíster lo tienen
+     * por definición y el estudiante y el egresado no — que es justo lo que
+     * significa "egresado" en el Perú.
+     */
+    { header: 'Año de egreso', key: 'graduationYear', width: 15 },
+    { header: 'Tiene bachiller', key: 'hasBachelor', width: 16 },
+    { header: 'Edad', key: 'age', width: 9 },
+    /*
      * El grado de instrucción ACTUAL (`academic_status`: Estudiante, Egresado,
      * Bachiller, Titulado, Magíster) y, aparte, el nivel del trabajo que busca
      * (`academic_level`: pregrado, maestría…). Son dos columnas y no una
@@ -626,18 +691,6 @@ function leadTrailColumns(currency) {
     { header: 'Ciclo', key: 'academicCycle', width: 9, fmt: INT_FMT },
     { header: 'Nivel del trabajo', key: 'academicLevel', width: 18 },
     /*
-     * El AÑO de egreso no existe como columna en ningún lado del CRM: ni el
-     * formulario de Meta ni el de TikTok lo preguntan, Avan tampoco, y
-     * `academic_status` dice "Egresado" sin decir desde cuándo. La columna se
-     * publica igual, diciendo "sin dato" en todas las filas, porque ese es el
-     * contrato con marketing: una columna que falta se lee como que el dato se
-     * perdió, y una que dice "sin dato" en todas las filas es exactamente la
-     * pregunta que hay que llevarle al formulario. Lo mismo vale para la edad
-     * cuando la ficha no tiene fecha de nacimiento.
-     */
-    { header: 'Año de egreso', key: 'graduationYear', width: 15 },
-    { header: 'Edad', key: 'age', width: 9 },
-    /*
      * Los dos textos libres, en dos columnas. `additional_notes` lo escribe el
      * prospecto en el evaluador, el formulario del anuncio (ahí van las
      * respuestas que no calzaron en ningún campo, ver `extractMetaLeadForm`) o
@@ -647,7 +700,39 @@ function leadTrailColumns(currency) {
      * diferencia de la que cuelga poder citarla en un guion.
      */
     { header: 'Notas de la ficha', key: 'additionalNotes', width: 60 },
-    { header: 'Notas de la setter', key: 'setterNotes', width: 60 }
+    { header: 'Notas de la setter', key: 'setterNotes', width: 60 },
+    /*
+     * Cuántos mensajes escribió el lead. Es con lo que se decide si vale la
+     * pena abrir su conversación en la hoja «Mensajes»: un lead con un solo
+     * entrante es alguien que saludó y se fue, y en una hoja de 596 filas eso
+     * ahorra la mitad de las lecturas.
+     */
+    { header: 'N.º de mensajes del lead', key: 'inboundMessages', width: 24, fmt: INT_FMT },
+    /*
+     * La marca que pone una PERSONA, en su propia columna.
+     *
+     * «Calificado» (más arriba) pasó a decir lo que cuenta el tablero —el lead
+     * salió de la bandeja y nadie lo descartó—, porque es el dato con el que
+     * marketing compara contra la pantalla. Esta es la otra: el juicio de
+     * alguien sobre si el contacto sirve, con sus tres estados. Se publica
+     * aparte y no se perdió: es la que mide si el equipo está haciendo ese
+     * trabajo, y su vacío es información.
+     */
+    { header: 'Calificado por una persona', key: 'setterQualified', width: 26 },
+    /*
+     * ── Verificación de los eventos que el CRM le manda a Meta ──
+     *
+     * Las tres columnas con las que marketing comprueba la integración lead por
+     * lead, sin pedirle a nadie una tabla agregada: con el agregado se sabe que
+     * algo falla, con la fila se sabe de qué lead y con qué mensaje de error.
+     *
+     * El click id va primero porque es la condición de todo lo demás: sin él
+     * Meta no sabe de qué anuncio salió la cita y no hay conjunto de datos ni
+     * configuración que lo arregle.
+     */
+    { header: 'Tiene ctwa_clid', key: 'hasCtwaClid', width: 16 },
+    { header: 'Eventos enviados a Meta', key: 'metaEvents', width: 42 },
+    { header: 'Estado del último envío', key: 'metaLastState', width: 46 }
   ];
 }
 
@@ -665,25 +750,40 @@ function leadMessageColumns() {
     // las dos hojas se pueden cruzar, y por eso esa hoja también lo publica
     // ahora (antes lo calculaba y no lo escribía).
     { header: 'ID del lead', key: 'leadId', width: 12, fmt: TEXT_FMT },
-    { header: 'Canal', key: 'channel', width: 20 },
+    // El teléfono de la FICHA, el mismo que publica "Ruta de leads": así las
+    // dos hojas se pueden cruzar también por ahí. Como texto, porque un
+    // "+51987654321" leído como número pierde el signo y los ceros.
+    { header: 'Teléfono', key: 'phone', width: 18, fmt: TEXT_FMT },
+    // El mismo "ID de origen" de "Ruta de leads", con el mismo nombre: es el
+    // valor que se compara dígito por dígito contra el Administrador de
+    // anuncios, y dos nombres para el mismo dato es como se llega a que nadie
+    // los cruce.
+    { header: 'ID de origen', key: 'adSourceId', width: 22, fmt: TEXT_FMT },
     /*
-     * El identificador de la conversación. En WhatsApp es el `wa_id`, que casi
-     * siempre es el teléfono pero NO siempre: hay contactos cuyo identificador
-     * es un id de usuario de la empresa (`PE.2379096279586501`, el 40% de los
-     * contactos de anuncio del período medido el 20/10/2026). En Messenger e
-     * Instagram es el id que asigna Meta al remitente. Va como texto para que
-     * Excel no se coma los ceros ni lo pase a notación científica.
+     * El número del mensaje dentro de la conversación de ese lead. Es lo que
+     * permite leer la hoja de corrido y, sobre todo, lo que identifica un
+     * mensaje partido en varias filas: un texto que no cabe en una celda de
+     * Excel se parte **conservando su número**.
      */
-    { header: 'Contacto (ID / teléfono)', key: 'contactId', width: 26, fmt: TEXT_FMT },
-    { header: 'Fecha y hora (Lima)', key: 'at', width: 20, fmt: DATETIME_FMT },
-    { header: 'Dirección', key: 'direction', width: 17 },
-    // Nunca dice "el bot" por descarte: un saliente sin autor puede ser Avan o
-    // el eco de un asesor escribiendo desde la app de WhatsApp Business (ver
-    // `senderLabel`), la misma convención que "Quién respondió primero".
-    { header: 'Quién lo envió', key: 'sender', width: 22 },
+    { header: 'N.º de mensaje', key: 'seq', width: 15, fmt: INT_FMT },
+    // Con segundos: en una conversación con el bot hay varios mensajes en el
+    // mismo minuto, y sin los segundos el orden de la hoja no se puede
+    // comprobar contra el CRM.
+    { header: 'Fecha y hora', key: 'at', width: 21, fmt: DATETIME_SEC_FMT },
+    { header: 'Dirección', key: 'direction', width: 12 },
+    /*
+     * Nunca dice "el bot" por descarte: un saliente sin autor es Avan, y el
+     * eco de un asesor escribiendo desde la app de WhatsApp Business se
+     * distingue por `outbound_via` desde el 08/12/2026 (ver `senderLabel`).
+     */
+    { header: 'Quién lo envió', key: 'sender', width: 24 },
     { header: 'Tipo', key: 'type', width: 14 },
     { header: 'Texto', key: 'text', width: 90 },
-    { header: 'Anuncio de origen (ID)', key: 'adSourceId', width: 24, fmt: TEXT_FMT }
+    { header: 'Canal', key: 'channel', width: 20 },
+    // La etapa en la que está el lead AL EXPORTAR, no la que tenía cuando
+    // escribió: se repite igual en todas sus filas, y es lo que permite leer
+    // solo las conversaciones de los descartados sin volver a la otra hoja.
+    { header: 'Etapa del lead al exportar', key: 'stage', width: 26 }
   ];
 }
 
@@ -734,7 +834,56 @@ function visibleTrail(leadTrail, campaigns, campaignIds) {
  */
 function asNoteText(value) {
   const text = String(value ?? '').trim();
-  return text ? truncateText(text) : null;
+  if (!text) return null;
+  /*
+   * Si no cabe en una celda se parte y se publica el primer trozo con su
+   * marca de continuación: a diferencia de un mensaje —que la hoja «Mensajes»
+   * reparte en varias filas con el mismo número—, acá la fila es el LEAD y no
+   * se puede duplicar sin descuadrar el conteo de leads de la hoja. El aviso
+   * va en la celda, así que nadie lee media nota creyendo que es toda.
+   */
+  if (text.length <= MAX_CELL_CHARS) return text;
+
+  const aviso = ` [la nota completa tiene ${text.length} caracteres y se puede leer en la ficha del lead]`;
+  return `${text.slice(0, MAX_CELL_CHARS - aviso.length)}${aviso}`;
+}
+
+/**
+ * Los eventos que se le mandaron a Meta por este lead, como los pidió la
+ * dirección: «QualifiedLead 07/12 · LeadSubmitted 08/12».
+ *
+ * Solo los ENVIADOS: la lista contesta "qué llegó". Lo que falló va en la otra
+ * columna con su motivo, porque mezclarlos haría leer como enviado un evento
+ * que Meta rechazó.
+ */
+function metaEventsText(events) {
+  if (!Array.isArray(events) || !events.length) return null;
+  return events
+    .map((e) => {
+      const fecha = toLocalDateTime(e.at);
+      const cuando = fecha
+        ? `${String(fecha.getDate()).padStart(2, '0')}/${String(fecha.getMonth() + 1).padStart(2, '0')}`
+        : 'sin fecha';
+      return `${e.eventName} ${cuando}`;
+    })
+    .join(' · ');
+}
+
+/**
+ * Cómo salió el ÚLTIMO intento: `Aceptado`, `Rechazado: <mensaje>` o
+ * `No enviado`.
+ *
+ * El mensaje de Meta viaja tal cual y no traducido: es lo único que dice qué
+ * hay que corregir, y una traducción nuestra lo volvería imposible de buscar en
+ * su documentación. Un `omitido` no es un rechazo —el lead no tenía atribución
+ * de Meta, o la etapa no se reporta— así que se nombra distinto: tratarlo como
+ * error mandaría a arreglar algo que está bien.
+ */
+function metaLastStateText(ultimo) {
+  if (!ultimo) return 'No enviado';
+  if (ultimo.state === 'enviado') return 'Aceptado';
+  if (ultimo.state === 'error') return `Rechazado: ${ultimo.reason || 'sin mensaje de Meta'}`;
+  return `No enviado (${ultimo.reason || 'sin motivo registrado'})`;
 }
 
 /**
@@ -757,7 +906,7 @@ function setterNotesText(notes) {
       return `[${cuando} · ${n.author_name || 'autor no registrado'}] ${String(n.body || '').trim()}`;
     })
     .join('\n');
-  return truncateText(texto);
+  return asNoteText(texto);
 }
 
 function asText(value) {
@@ -1042,9 +1191,18 @@ export class CampaignExportService {
    * es una capa encima (la misma regla que los eventos de Google en el
    * calendario de Entregables).
    */
-  constructor({ campaignService, leadMessageTrailService = null }) {
+  constructor({ campaignService, leadMessageTrailService = null, messagesInBookLimit = MESSAGES_IN_BOOK_LIMIT }) {
     this.campaignService = campaignService;
     this.leadMessageTrailService = leadMessageTrailService;
+    /*
+     * El tope de filas de mensajes que entran en este libro, inyectable.
+     *
+     * No es una opción para producción —ahí vale la constante— sino lo que
+     * permite probar el corte sin armar un libro de 50.001 filas: esa prueba
+     * tardaba más y cargaba más memoria que todo el resto de la suite junta, y
+     * un test caro es un test que alguien termina salteando.
+     */
+    this.messagesInBookLimit = messagesInBookLimit;
   }
 
   /**
@@ -1058,7 +1216,13 @@ export class CampaignExportService {
    * pregunta de la ruta y no del armador del libro. Cuando va en false la hoja
    * no se omite en silencio — la hoja "Cómo leer este libro" lo dice.
    */
-  async buildWorkbook({ from = null, to = null, campaignIds = null, includeMessages = false } = {}) {
+  async buildWorkbook({
+    from = null,
+    to = null,
+    campaignIds = null,
+    includeMessages = false,
+    onlyMessages = false
+  } = {}) {
     const report = await this.campaignService.getPerformance({ from, to, includeLeadTrail: true });
 
     let campaigns = report.campaigns;
@@ -1084,16 +1248,64 @@ export class CampaignExportService {
       ? await this.#loadMessages(report.leadTrail || [], campaigns, campaignIds)
       : null;
 
-    this.#addReadMeSheet(workbook, report, campaigns, { from, to }, currency, mensajes);
+    /*
+     * ¿Los mensajes entran en este libro o van en un archivo aparte?
+     *
+     * El libro se arma ENTERO en memoria (ExcelJS no escribe en streaming) y
+     * esto corre en hosting compartido, así que un historial largo no daría un
+     * archivo grande sino un proceso muerto a mitad de la descarga. Pasado el
+     * tope salen en `mensajes-AAAA-MM-DD.xlsx`, con el mismo corte, que es lo
+     * que pidió la dirección para que el de campañas no pase de 20 MB.
+     *
+     * El corte es por FILAS y no por bytes a propósito: el tamaño del .xlsx
+     * solo se conoce después de comprimirlo, o sea después de haber armado en
+     * memoria justo lo que se quería evitar.
+     */
+    const aparte = onlyMessages
+      || (!!mensajes && !mensajes.error && (mensajes.rows?.length || 0) > this.messagesInBookLimit);
+
+    /*
+     * `onlyMessages` devuelve SOLO el archivo de mensajes. Es el mismo camino y
+     * el mismo corte —se vuelve a leer el mismo reporte— y no un segundo
+     * generador: con dos, el archivo de mensajes podría hablar de un conjunto
+     * de leads distinto al del libro de campañas y las dos mitades dejarían de
+     * explicarse entre sí.
+     */
+    if (onlyMessages) {
+      const stampSolo = new Date().toISOString().slice(0, 10);
+      const libro = new ExcelJS.Workbook();
+      libro.creator = workbook.creator;
+      libro.created = workbook.created;
+      this.#addReadMeSheet(libro, report, campaigns, { from, to }, currency, mensajes, true, campaignIds);
+      this.#addMessagesSheet(libro, mensajes || { rows: [] });
+      return { workbook: libro, filename: `mensajes-${stampSolo}.xlsx`, messagesFile: null };
+    }
+
+    this.#addReadMeSheet(workbook, report, campaigns, { from, to }, currency, mensajes, aparte, campaignIds);
     this.#addAdAttributionSheet(workbook, campaigns, currency);
     this.#addLeadTrailSheet(workbook, report.leadTrail || [], campaigns, campaignIds, currency);
-    if (mensajes) this.#addMessagesSheet(workbook, mensajes);
+    if (mensajes && !aparte) this.#addMessagesSheet(workbook, mensajes);
     this.#addAdsSheet(workbook, campaigns, currency);
     this.#addAdsetsSheet(workbook, campaigns, currency);
     this.#addCampaignsSheet(workbook, campaigns, currency);
 
     const stamp = new Date().toISOString().slice(0, 10);
-    return { workbook, filename: `campanas-meta-ads-${stamp}.xlsx` };
+
+    /*
+     * El segundo archivo, con el MISMO corte y la MISMA fecha: son dos mitades
+     * de un solo reporte, y si cada uno se generara en su momento las cifras de
+     * uno no explicarían las filas del otro.
+     */
+    let messagesFile = null;
+    if (aparte) {
+      const libroDeMensajes = new ExcelJS.Workbook();
+      libroDeMensajes.creator = workbook.creator;
+      libroDeMensajes.created = workbook.created;
+      this.#addMessagesSheet(libroDeMensajes, mensajes);
+      messagesFile = { workbook: libroDeMensajes, filename: `mensajes-${stamp}.xlsx` };
+    }
+
+    return { workbook, filename: `campanas-meta-ads-${stamp}.xlsx`, messagesFile };
   }
 
   /**
@@ -1115,7 +1327,7 @@ export class CampaignExportService {
    * sincronización es anterior. Sin la fecha de cada lado, las dos se leen
    * igual.
    */
-  #addReadMeSheet(workbook, report, campaigns, range, currency, mensajes = null) {
+  #addReadMeSheet(workbook, report, campaigns, range, currency, mensajes = null, mensajesAparte = false, campaignIds = null) {
     const sheet = workbook.addWorksheet('Cómo leer este libro');
     styleSheet(sheet, [
       { header: 'Tema', key: 'tema', width: 34 },
@@ -1224,7 +1436,7 @@ export class CampaignExportService {
         'Con qué se supo la plataforma de ese lead. Una confianza baja significa que se emparejó por teléfono, que sirve para no duplicar a una persona pero no para afirmar de qué anuncio salió: coincidir no es identificar.'],
 
       ['— La hoja "Mensajes" —', ''],
-      ...this.#readMeMessages(mensajes),
+      ...this.#readMeMessages(mensajes, mensajesAparte),
 
       ['— La ficha de la persona, en "Ruta de leads" —', ''],
       ['Universidad · Grado de instrucción · Ciclo · Nivel del trabajo',
@@ -1235,8 +1447,9 @@ export class CampaignExportService {
         'Se calcula de la fecha de nacimiento de la ficha, que casi nunca está cargada en los leads de anuncio: ahí dice "sin dato". Ni el formulario ni Avan la preguntan. No se deduce de nada.'],
       ['"Notas de la ficha" vs "Notas de la setter"',
         'Dos textos libres y dos columnas. El primero lo escribe el prospecto en el evaluador, el formulario del anuncio (ahí van las respuestas que no calzaron en ningún campo del CRM) o quien carga el lead a mano. El segundo es la bitácora interna, con la fecha y el autor de cada apunte. Mezclados no se podría saber si una frase la dijo el contacto o la escribió el equipo, que es la diferencia de la que depende poder citarla en un guion.'],
-      ['Calificado sigue diciendo "Sin calificar" en casi todo',
-        'Y es correcto: esa columna es `leads.qualified`, el juicio que una PERSONA marca en la tarjeta, y está vacío en la mayoría de los leads. El "% de calificación" que muestra la cabecera del Setter Funnel es otra cosa — se deriva de la etapa (todo lo que salió de la bandeja y no se descartó) — así que las dos cifras no tienen por qué coincidir. La derivada ya estuvo en esta hoja y decía "Sí" en 403 de 403 leads, que es por lo que se cambió.'],
+      ['"Calificado" CAMBIÓ de significado el 08/12/2026 (esquema 4)',
+        'Decía la marca que pone una PERSONA en la tarjeta (`leads.qualified`), que está vacía en casi todos los leads: la hoja salía con "Sin calificar" en las 596 filas mientras la cabecera del Setter Funnel decía 7%. Eran dos preguntas distintas con el mismo nombre. Ahora dice lo que cuenta el tablero: el lead salió de la bandeja (nuevo / conversación abierta) y nadie lo descartó. La marca de la persona se publica en "Calificado por una persona", con sus tres estados — no se perdió, se mudó. Las series anteriores a esta fecha NO son comparables en esa columna.'],
+      ...this.#readMeQualification(report, campaigns, campaignIds),
 
       ['— Cómo se escriben las celdas —', ''],
       ['"-"', 'No corresponde: acá no hay nada que poner (un lead orgánico no tiene anuncio).'],
@@ -1271,7 +1484,39 @@ export class CampaignExportService {
    * Y cuando la hoja NO está, se dice por qué. Omitirla en silencio haría
    * creer que no hay conversaciones registradas.
    */
-  #readMeMessages(mensajes) {
+  /**
+   * El «% de calificación» calculado SOBRE LAS FILAS DE ESTA HOJA.
+   *
+   * Existe para que la comparación contra la cabecera del Setter Funnel se
+   * pueda hacer sin salir del archivo — y, sobre todo, para que cuando las dos
+   * cifras no coincidan se vea por qué. La regla es la misma
+   * (`boardQualified()`, un solo módulo con su espejo en la pantalla), pero el
+   * CONJUNTO de leads no: esta hoja lista a los de los dos tableros y de todos
+   * los orígenes, y la cabecera del tablero cuenta solo los leads que ese
+   * tablero muestra a esa persona. Dos cifras con la misma regla y distinto
+   * denominador no tienen por qué dar lo mismo, y decirlo acá es lo que evita
+   * que la diferencia se lea como un error del reporte.
+   */
+  #readMeQualification(report, campaigns, campaignIds) {
+    const rows = visibleTrail(report.leadTrail || [], campaigns, campaignIds);
+    if (!rows.length) return [];
+
+    const total = rows.length;
+    const si = rows.filter((r) => r.qualified === true).length;
+    const porPersona = rows.filter((r) => r.setterQualified === true).length;
+
+    return [[
+      'El % de calificación de ESTA hoja',
+      `${Math.round((si / total) * 100)}% (${si} de ${total} filas dicen "Sí" en "Calificado"). `
+      + `Por la marca de una persona serían ${Math.round((porPersona / total) * 100)}% `
+      + `(${porPersona} de ${total}). La regla es la misma que la de la cabecera del Setter Funnel, `
+      + 'pero el conjunto de leads no: esta hoja lista los de los DOS tableros y de todos los '
+      + 'orígenes, y la cabecera cuenta solo los que ese tablero le muestra a quien lo mira. Si los '
+      + 'dos números no coinciden, la diferencia está en el denominador y no en la regla.'
+    ]];
+  }
+
+  #readMeMessages(mensajes, mensajesAparte = false) {
     if (!mensajes) {
       return [[
         'No está en este archivo',
@@ -1288,26 +1533,42 @@ export class CampaignExportService {
     const r = mensajes.resumen || {};
     const filas = [
       ['Qué es',
-        'Una fila por mensaje: la conversación completa de cada lead que lista "Ruta de leads", del primer mensaje al último. Las dos hojas se cruzan por "ID del lead".'],
+        'Una fila por mensaje: la conversación completa de cada lead que lista "Ruta de leads", del primer mensaje al último. Las dos hojas se cruzan por "ID del lead" y por "Teléfono".'],
       ['Versión del esquema de "Mensajes"',
         `${LEAD_MESSAGES_SCHEMA_VERSION}. Sube solo cuando una columna cambia de SIGNIFICADO, no cuando se agrega una: quien guarda un archivo de hace tres meses tiene que poder saber si lo puede comparar con el de hoy.`],
-      ['Qué entró en este archivo',
-        `${r.mensajes || 0} mensajes de ${r.conversaciones || 0} conversaciones (${r.leads || 0} leads con ficha).`],
+      ['Qué entró',
+        `${r.mensajes || 0} mensajes y ${r.notas_internas || 0} notas internas, de ${r.conversaciones || 0} conversaciones (${r.leads || 0} leads con ficha).`]
+    ];
+
+    if (mensajesAparte) {
+      filas.push(['Dónde está',
+        `En un ARCHIVO APARTE, "mensajes-AAAA-MM-DD.xlsx", con el mismo corte y la misma fecha que este libro: pasó el tope de ${this.messagesInBookLimit.toLocaleString('es-PE')} filas que entran acá sin que el archivo se vuelva imposible de abrir. Son dos mitades de un solo reporte.`]);
+    }
+
+    filas.push(
       ['Desde cuándo',
-        `${MESSAGE_TRAIL_FLOOR}. Es un piso sobre la fecha del MENSAJE, no sobre el alta del lead: la conversación de un lead nuevo sale entera, y la de uno anterior a esa fecha sale cortada por arriba.`],
+        MESSAGE_TRAIL_FLOOR
+          ? `Este entorno publica mensajes solo desde ${MESSAGE_TRAIL_FLOOR} (LEAD_MESSAGE_TRAIL_FROM): una conversación anterior sale cortada por arriba.`
+          : 'Todo el historial, desde el primer mensaje de cada lead. No hay piso.'],
       ['No se recorta por el rango del informe',
         'A propósito: el rango elige los LEADS y la conversación se publica completa. Recortarla por el mismo rango la dejaría empezando a mitad justo en los leads más viejos, que son los que se investigan.'],
+      ['N.º de mensaje',
+        'Cuenta dentro de la conversación de ese lead. Un texto que no cabe en una celda de Excel (32.767 caracteres) se parte en varias filas que CONSERVAN su número, con "(cont.)" al final de cada trozo menos el último: así se ve que son el mismo mensaje y no dos. Nada se recorta.'],
+      ['Dirección',
+        '"Entrante" lo escribió el lead y "Saliente" salió de acá. "Interno" es un apunte del equipo (ver abajo): el lead NO lo vio, y leerlo como algo que se le dijo al cliente es el peor error posible en una hoja con la que se escriben guiones.'],
+      ['Notas internas',
+        'Van como filas, en su lugar de la conversación, con "Tipo" = "Nota interna" y el nombre de quien la escribió. Son el único registro que deja una llamada telefónica —el teléfono no pasa por el sistema—, así que sin ellas la conversación tiene huecos que no se pueden explicar.'],
       ['Quién lo envió',
-        '"Lead" es el contacto. Un saliente sin autor dice "Avan o app de WhatsApp" y nunca "el bot": un asesor escribiendo desde WhatsApp Business llega por el mismo camino, y afirmarlo haría pasar por automática una respuesta humana.'],
+        '"Lead" es el contacto; "Avan" es el bot; un nombre propio es alguien del equipo escribiendo desde el panel; "App de WhatsApp Business" es un asesor contestando desde su celular. Esa última se distingue desde el 08/12/2026: los mensajes ANTERIORES a esa fecha no tienen con qué distinguirse y salen como "Avan", así que en el histórico esa etiqueta puede incluir alguna respuesta humana.'],
       ['Audios',
-        'El texto es la transcripción cuando se pudo hacer (Whisper). Cuando no, dice "audio sin transcribir" — que no es lo mismo que un mensaje vacío.'],
-      ['Mensajes muy largos',
-        'Se recortan a 4.000 caracteres diciéndolo y con el largo original al lado. Excel no admite más de 32.767 en una celda.'],
-      ['Anuncio de origen',
-        'El del referral del PRIMER mensaje de la conversación, repetido en todas sus filas: es un dato de la conversación y no del mensaje. "-" cuando esa conversación no nació de un anuncio.'],
+        'El texto es la transcripción cuando se pudo hacer (Whisper). Cuando no, dice "[audio sin transcribir]" — que no es lo mismo que un mensaje vacío.'],
+      ['ID de origen',
+        'El del referral del PRIMER mensaje de la conversación, repetido en todas sus filas: es un dato de la conversación y no del mensaje. Es la misma columna que publica "Ruta de leads". "-" cuando esa conversación no nació de un anuncio.'],
+      ['Etapa del lead al exportar',
+        'La columna del tablero en la que está HOY, no la que tenía cuando escribió ese mensaje. Se repite en todas sus filas, y es lo que permite leer solo las conversaciones de los descartados sin volver a la otra hoja.'],
       ['Uso de estos datos',
         'Son conversaciones privadas de clientes. Se usan dentro de Avantage para medir anuncios y escribir guiones; no se comparten fuera ni se cargan en herramientas externas.']
-    ];
+    );
 
     for (const aviso of mensajes.avisos || []) filas.push(['Aviso', aviso]);
     return filas;
@@ -1407,17 +1668,25 @@ export class CampaignExportService {
         career: row.career || '-',
         onlyGreeted: row.onlyGreeted ? 'Sí' : 'No',
         /*
-         * Tres estados, y el tercero se ESCRIBE. La celda vacía era
-         * información para quien conoce la regla y una invitación a rellenarla
-         * para cualquier otro: el importador de marketing la leyó como "No" y
-         * la planilla terminó diciendo que los 450 leads del corte estaban
-         * descalificados, que es exactamente el error con el signo cambiado
-         * que esta columna vino a evitar cuando se derivaba de la etapa y
-         * decía "Sí" en el 100% de las filas. Un valor que no se puede
-         * colapsar no se colapsa.
+         * «Calificado» CAMBIÓ DE SIGNIFICADO el 08/12/2026, y por eso
+         * `LEAD_TRAIL_SCHEMA_VERSION` subió a 4.
+         *
+         * Decía la marca que pone una persona (`leads.qualified`), que está
+         * vacía en casi todos los leads: la hoja salía con «Sin calificar» en
+         * las 596 filas mientras la cabecera del Setter Funnel decía 7%, y las
+         * dos cifras se llamaban igual. Ahora dice lo que cuenta el tablero —el
+         * lead salió de la bandeja y nadie lo descartó, `boardQualified()`— que
+         * es con lo que marketing compara contra la pantalla.
+         *
+         * La marca de la persona no se perdió: se publica en «Calificado por
+         * una persona», con sus tres estados. Son dos preguntas y ahora tienen
+         * dos nombres.
+         *
+         * `sin dato` solo cuando el lead no tiene etapa, que no debería pasar:
+         * un lead sin status no es un lead descalificado.
          */
         qualified: row.qualified === null || row.qualified === undefined
-          ? 'Sin calificar'
+          ? 'sin dato'
           : (row.qualified ? 'Sí' : 'No'),
         /*
          * La misma regla de tres estados que "Calificado" y por la misma
@@ -1527,17 +1796,41 @@ export class CampaignExportService {
         academicCycle: row.academicCycle ?? '-',
         academicLevel: row.leadId ? (row.academicLevel || 'sin dato') : '-',
         /*
-         * El año de egreso no está en ninguna columna del CRM (ver
-         * `leadTrailColumns`). Se escribe "sin dato" en todas las filas con
-         * ficha y no se deja la celda vacía ni se deduce del alta: una celda
-         * vacía la rellena el importador con lo que le parezca —así 450 leads
-         * terminaron marcados como descalificados en el corte del 10/11/2026—
-         * y deducir el año de que alguien "es egresado" es inventarlo.
+         * El año de egreso y la edad se leen de lo que la persona escribió,
+         * con la mano muy corta (ver `leadProfileFacts.js`): se exige la
+         * palabra al lado del número y nunca se infiere. Lo que no se puede
+         * leer dice "sin dato" y no se deja la celda vacía: la celda vacía la
+         * rellena el importador con lo que le parezca — así 450 leads
+         * terminaron marcados como descalificados en el corte del 10/11/2026.
          */
-        graduationYear: row.leadId ? 'sin dato' : '-',
-        age: row.leadId ? (ageFrom(row.birthDate) ?? 'sin dato') : '-',
-        additionalNotes: row.leadId ? (asNoteText(row.additionalNotes) || 'sin dato') : '-',
-        setterNotes: row.leadId ? (setterNotesText(row.setterNotes) || 'sin dato') : '-'
+        graduationYear: row.leadId ? (row.graduationYear ?? 'sin dato') : '-',
+        hasBachelor: row.leadId
+          ? (row.hasBachelor == null ? 'sin dato' : (row.hasBachelor ? 'Sí' : 'No'))
+          : '-',
+        age: row.leadId ? (row.age ?? 'sin dato') : '-',
+        /*
+         * `-` y no "sin dato" cuando no hay notas: una ficha sin apuntes no
+         * tiene un dato faltante, tiene una bitácora vacía. Es lo que pidió la
+         * dirección para estas dos columnas y es la convención de la hoja.
+         */
+        additionalNotes: row.leadId ? (asNoteText(row.additionalNotes) || '-') : '-',
+        setterNotes: row.leadId ? (setterNotesText(row.setterNotes) || '-') : '-',
+        // 0 es un cero de verdad: la ficha existe y esa persona no escribió
+        // nunca. Sin ficha no hay conversación que contar.
+        inboundMessages: row.leadId ? (row.inboundMessages ?? 0) : '-',
+        /*
+         * La marca de una persona, con sus tres estados escritos. Es la que
+         * estaba en la columna «Calificado» hasta el 08/12/2026: se movió acá,
+         * no se perdió.
+         */
+        setterQualified: row.setterQualified === null || row.setterQualified === undefined
+          ? 'Sin calificar'
+          : (row.setterQualified ? 'Sí' : 'No'),
+
+        // ── Verificación de los eventos hacia Meta ──
+        hasCtwaClid: row.leadId ? (row.hasCtwaClid ? 'Sí' : 'No') : '-',
+        metaEvents: metaEventsText(row.metaEvents) || 'Ninguno',
+        metaLastState: metaLastStateText(row.metaLastAttempt)
       });
     }
 
@@ -1599,11 +1892,14 @@ export class CampaignExportService {
         // leads": es una conversación real de alguien a quien nadie registró,
         // no un hueco de la exportación.
         leadId: row.leadId == null ? 'Sin lead en el CRM' : asText(row.leadId),
-        contactId: asText(row.contactId) || 'sin dato',
-        at: toLocalDateTime(row.at),
+        phone: asText(row.phone) || 'sin dato',
+        at: toLocalDateTimeSec(row.at),
         // `-` porque no corresponde: una conversación que no nació de un
         // anuncio no tiene anuncio de origen que publicar.
-        adSourceId: asText(row.adSourceId) || '-'
+        adSourceId: asText(row.adSourceId) || '-',
+        // Sin ficha no hay etapa: `-` y no "sin dato", porque no hay nada que
+        // ir a completar — el lead no existe.
+        stage: row.stage || '-'
       });
     }
 

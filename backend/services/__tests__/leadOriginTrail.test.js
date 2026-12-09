@@ -177,7 +177,7 @@ function trailFixture() {
         // Le contestó una persona: el acuse y la atención humana coinciden.
         firstResponseMinutes: 4.5, firstResponseBy: 'Lucía Ramos', firstResponseIsHuman: true,
         humanFirstResponseMinutes: 4.5,
-        qualified: true, viability: 72, meetingAt: null, appointmentWithoutMeeting: false,
+        setterQualified: true, viability: 72, meetingAt: null, appointmentWithoutMeeting: false,
         // La reunión ocurrió y nadie la calificó: es un dato que falta, no una
         // reunión mala, y la hoja tiene que poder decir la diferencia.
         meetingAttendance: 'asistio', meetingQuality: null,
@@ -202,7 +202,7 @@ function trailFixture() {
         // reporte no sabía nombrar.
         firstResponseMinutes: null, firstResponseBy: null, firstResponseIsHuman: false,
         humanFirstResponseMinutes: null,
-        qualified: null, viability: null, meetingAt: null, appointmentWithoutMeeting: true,
+        setterQualified: null, viability: null, meetingAt: null, appointmentWithoutMeeting: true,
         onlyGreeted: true, funnelColumn: 'Conversación abierta', commercialStage: 'En seguimiento',
         closedAt: null, quotedValue: null, paidRevenue: 0,
         wonRevenue: 0, pactedRevenue: 0, billedRevenue: 0
@@ -219,7 +219,7 @@ function trailFixture() {
         // WhatsApp Business. No hay reloj humano que publicar.
         firstResponseMinutes: 2, firstResponseBy: null, firstResponseIsHuman: false,
         humanFirstResponseMinutes: null,
-        qualified: false, viability: null, meetingAt: null, appointmentWithoutMeeting: false,
+        setterQualified: false, viability: null, meetingAt: null, appointmentWithoutMeeting: false,
         // Reunión calificada: es la banda con la que se compara un anuncio
         // contra otro.
         meetingAttendance: 'asistio', meetingQuality: 'alta',
@@ -297,11 +297,18 @@ test('al lead pagado al que le falta el nombre del anuncio se le dice "sin dato"
   assert.equal(cell(3, 'Anuncio'), 'sin dato');
 });
 
-test('"Calificado" distingue el lead sin revisar del revisado y descartado', async () => {
+test('"Calificado por una persona" distingue el lead sin revisar del revisado y descartado', async () => {
   const { cell } = await trailSheet();
 
-  assert.equal(cell(2, 'Calificado'), 'Sí');
-  assert.equal(cell(4, 'Calificado'), 'No');
+  /*
+   * La marca que pone una PERSONA. Vivía en la columna «Calificado» hasta el
+   * 08/12/2026, cuando esa pasó a decir lo que cuenta el tablero (ver
+   * `LEAD_TRAIL_SCHEMA_VERSION` 4): la hoja salía con "Sin calificar" en las
+   * 596 filas del corte mientras la cabecera del Setter Funnel decía 7%, o sea
+   * dos preguntas distintas con el mismo nombre. No se perdió: se mudó.
+   */
+  assert.equal(cell(2, 'Calificado por una persona'), 'Sí');
+  assert.equal(cell(4, 'Calificado por una persona'), 'No');
   /*
    * El tercer estado se ESCRIBE. Antes la celda quedaba vacía y eso era
    * información solo para quien conoce la regla: el importador de marketing la
@@ -311,7 +318,7 @@ test('"Calificado" distingue el lead sin revisar del revisado y descartado', asy
    * decía "Sí" en 403 de 403 filas. Un valor que no se puede colapsar no se
    * colapsa.
    */
-  assert.equal(cell(3, 'Calificado'), 'Sin calificar');
+  assert.equal(cell(3, 'Calificado por una persona'), 'Sin calificar');
 });
 
 test('el tercer estado de la cita asistida también va escrito', async () => {

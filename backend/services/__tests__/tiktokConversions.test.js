@@ -167,6 +167,24 @@ test('sin credenciales la integración está apagada y nombra lo que falta', () 
  * La parte del envío, sin la bitácora: `#log` toca la base y lo que se está
  * probando es cómo se lee la respuesta de TikTok, no cómo se registra.
  */
+/*
+ * Las fechas de estos tres casos son RELATIVAS a hoy y no fijas.
+ *
+ * Estaban escritas a mano ("2026-10-30") y `reportStageChange()` descarta todo
+ * movimiento de más de 7 días, que es una regla de TikTok: así que los tres
+ * pasaban la semana en que se escribieron y desde entonces devolvían
+ * `omitido` por fuera de ventana en vez de comprobar lo que querían comprobar
+ * —que un HTTP 200 con `code` distinto de 0 es un error—. Un test que caduca
+ * con el calendario deja de avisar justo de lo que vigila.
+ */
+const AYER = new Date(Date.now() - 86400000);
+const HACE_TRES_DIAS = new Date(Date.now() - 3 * 86400000);
+
+/** El lead de los casos de envío, nacido dentro de la ventana de 7 días. */
+function leadReciente() {
+  return { id: 5, tiktok_lead_id: '7412', tiktok_created_time: HACE_TRES_DIAS.toISOString() };
+}
+
 function servicioQueResponde(respuesta) {
   const svc = new TikTokConversionsService({ fetchImpl: async () => respuesta });
   svc.config = () => ({ enabled: true, sourceId: 'src', token: 'tok', missing: [] });
@@ -194,8 +212,8 @@ test('un HTTP 200 con code distinto de 0 es un ERROR, no un envío', async () =>
   });
 
   const r = await svc.reportStageChange(
-    { id: 5, tiktok_lead_id: '7412', tiktok_created_time: '2026-10-28T10:00:00Z' },
-    { status: 'ganado', movedAt: new Date('2026-10-30T10:00:00Z') }
+    leadReciente(),
+    { status: 'ganado', movedAt: AYER }
   );
 
   assert.equal(r.state, 'error');
@@ -217,8 +235,8 @@ test('un HTTP 200 con code 0 sí es un envío', async () => {
   });
 
   const r = await svc.reportStageChange(
-    { id: 5, tiktok_lead_id: '7412', tiktok_created_time: '2026-10-28T10:00:00Z' },
-    { status: 'ganado', movedAt: new Date('2026-10-30T10:00:00Z') }
+    leadReciente(),
+    { status: 'ganado', movedAt: AYER }
   );
 
   assert.equal(r.state, 'enviado');
@@ -237,8 +255,8 @@ test('un fallo de red se informa como error y no tumba el movimiento del lead', 
   svc.logEntries = [];
 
   const r = await svc.reportStageChange(
-    { id: 5, tiktok_lead_id: '7412', tiktok_created_time: '2026-10-28T10:00:00Z' },
-    { status: 'ganado', movedAt: new Date('2026-10-30T10:00:00Z') }
+    leadReciente(),
+    { status: 'ganado', movedAt: AYER }
   );
 
   assert.equal(r.state, 'error');
