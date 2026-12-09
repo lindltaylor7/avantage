@@ -100,6 +100,68 @@
         </div>
       </div>
 
+      <!-- Pagos al equipo. Sólo se dibuja con `projects.pay`: acá hay
+           importes, y la regla del módulo es que en Proyectos no se muestran
+           (el dinero del cliente se consulta en Finanzas). Para quien no tenga
+           el permiso, esta pantalla se ve exactamente como siempre. -->
+      <div v-if="canSeeTeamPay" class="glass-panel" style="padding: 1.25rem 1.5rem; margin-bottom: 1.5rem;">
+        <div class="teampay-head">
+          <h3 style="font-size: 0.95rem; color: var(--accent-cyan);">💰 Pagos al equipo</h3>
+          <span class="teampay-total">
+            Total comprometido: <strong>{{ money(teamPayTotals.total) }}</strong>
+          </span>
+        </div>
+        <p class="form-hint teampay-note">
+          Cuánto se le va a pagar a cada persona por este proyecto. Es el compromiso acordado:
+          el desembolso se registra en Finanzas → Salarios, con su estado y su comprobante.
+        </p>
+
+        <p v-if="teamPayError" class="teampay-error">{{ teamPayError }}</p>
+
+        <p v-if="teamPay.length === 0" class="teampay-empty">
+          Todavía no hay a quién pagarle: asigna primero un líder o un colaborador.
+        </p>
+
+        <div v-for="row in teamPay" :key="row.user_id" class="teampay-row">
+          <div class="teampay-person">
+            <span class="teampay-role" :class="'is-' + row.role">{{ row.role_label }}</span>
+            <strong>{{ row.name }}</strong>
+            <small v-if="row.updated_by_name">· lo fijó {{ row.updated_by_name }}</small>
+          </div>
+          <div class="teampay-fields">
+            <div class="teampay-amount">
+              <span>S/</span>
+              <input
+                v-model="row.amountInput" type="number" min="0" step="0.01" inputmode="decimal"
+                class="form-input" placeholder="0.00" :disabled="isLocked"
+                @keyup.enter="saveTeamPay(row)"
+              />
+            </div>
+            <input
+              v-model="row.notesInput" type="text" maxlength="500" class="form-input"
+              placeholder="Por qué ese monto (opcional)" :disabled="isLocked"
+              @keyup.enter="saveTeamPay(row)"
+            />
+            <button
+              class="btn-secondary" style="white-space: nowrap;"
+              :disabled="isLocked || !teamPayDirty(row) || teamPaySaving === row.user_id"
+              @click="saveTeamPay(row)"
+            >
+              {{ teamPaySaving === row.user_id ? 'Guardando…' : 'Guardar' }}
+            </button>
+            <button
+              v-if="row.amount !== null" type="button" class="teampay-clear"
+              title="Quitar el monto acordado" :disabled="isLocked" @click="removeTeamPay(row)"
+            >✕</button>
+          </div>
+        </div>
+
+        <p v-if="teamPayTotals.sinAsignar > 0" class="form-hint teampay-pending">
+          {{ teamPayTotals.sinAsignar === 1 ? 'Falta 1 persona' : `Faltan ${teamPayTotals.sinAsignar} personas` }}
+          del equipo por asignar.
+        </p>
+      </div>
+
       <!-- Progreso del Proyecto -->
       <div class="glass-panel" style="padding: 1.25rem 1.5rem; margin-bottom: 1.5rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
@@ -522,6 +584,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
 import { apiFetch } from '../apiClient.js';
+import { hasPermission } from '../auth.js';
 import { PROJECT_TYPE_META, projectTypeOf } from '../projectType.js';
 import { projectAssignees, projectAssigneesIsFallback } from '../data/projectRoles.js';
 
@@ -703,6 +766,125 @@ const assignableNote = computed(() => {
   return 'Un proyecto académico lo lleva el equipo operativo: solo se muestran los perfiles operativos.';
 });
 
+// ------------------------------------------------- Pagos al equipo
+
+/**
+ * Cuánto se le va a pagar al líder y a cada colaborador por este proyecto.
+ *
+ * Toda la tarjeta cuelga de `projects.pay` y no de `projects.view`: acá hay
+ * importes, y la regla del módulo es que en Proyectos no se muestran. Sin el
+ * permiso no se dibuja nada y tampoco se pide la ruta —un 403 por una tarjeta
+ * que no se ve solo ensucia la consola y haría fallar la carga entera—.
+ */
+const canSeeTeamPay = computed(() => hasPermission('projects.pay'));
+const teamPay = ref([]);
+const teamPayTotals = ref({ total: 0, conMonto: 0, sinAsignar: 0 });
+const teamPayError = ref('');
+const teamPaySaving = ref(null);
+
+const SOLES = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
+function money(value) {
+  return SOLES.format(Number(value) || 0);
+}
+
+/** Lo guardado (`amount`, `notes`) y lo que se está escribiendo, por separado. */
+function teamPayRow(member) {
+  return {
+    ...member,
+    amountInput: member.amount === null || member.amount === undefined ? '' : String(member.amount),
+    notesInput: member.notes || ''
+  };
+}
+
+/**
+ * Vuelca lo que devolvió el servidor conservando lo que haya a medio escribir
+ * en las OTRAS filas: la respuesta trae la lista entera, y pisarla tal cual le
+ * borraría al usuario el monto que acaba de teclear en el renglón de al lado.
+ */
+function applyTeamPayRoster(data, savedUserId = null) {
+  const previas = new Map(teamPay.value.map((row) => [row.user_id, row]));
+  teamPay.value = (data.members || []).map((member) => {
+    const fresca = teamPayRow(member);
+    const previa = previas.get(member.user_id);
+    if (!previa || member.user_id === savedUserId || !teamPayDirty(previa)) return fresca;
+    return { ...fresca, amountInput: previa.amountInput, notesInput: previa.notesInput };
+  });
+  teamPayTotals.value = data.totals || { total: 0, conMonto: 0, sinAsignar: 0 };
+}
+
+async function fetchTeamPayments() {
+  if (!canSeeTeamPay.value) return;
+  const response = await apiFetch(`/api/projects/${props.id}/team-payments`);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Error al obtener los pagos al equipo.');
+  applyTeamPayRoster(data);
+}
+
+/**
+ * Relee la tarjeta después de un cambio de equipo. Nunca puede tumbar la
+ * acción que la provocó —agregar un colaborador salió bien aunque esta
+ * lectura falle—, así que el error se queda en la tarjeta.
+ */
+async function refreshTeamPayments() {
+  if (!canSeeTeamPay.value) return;
+  try {
+    await fetchTeamPayments();
+  } catch (err) {
+    teamPayError.value = err.message;
+  }
+}
+
+/** ¿Lo escrito dice algo distinto de lo guardado? De esto depende el botón. */
+function teamPayDirty(row) {
+  const escrito = String(row.amountInput).trim();
+  const monto = escrito === '' ? null : Number(escrito);
+  const nota = row.notesInput.trim() || null;
+  return monto !== row.amount || nota !== (row.notes || null);
+}
+
+async function saveTeamPay(row) {
+  if (isLocked.value || teamPaySaving.value || !teamPayDirty(row)) return;
+  teamPaySaving.value = row.user_id;
+  teamPayError.value = '';
+  try {
+    const escrito = String(row.amountInput).trim();
+    const response = await apiFetch(`/api/projects/${props.id}/team-payments/${row.user_id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: escrito === '' ? null : escrito, notes: row.notesInput })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo guardar el pago al equipo.');
+    applyTeamPayRoster(data, row.user_id);
+  } catch (err) {
+    teamPayError.value = err.message;
+  } finally {
+    teamPaySaving.value = null;
+  }
+}
+
+/**
+ * Quita el monto acordado. Se pregunta porque es un dato que alguien escribió
+ * y no se puede recuperar, igual que al borrar la banda de calidad de una
+ * reunión.
+ */
+async function removeTeamPay(row) {
+  if (isLocked.value) return;
+  if (!window.confirm(`¿Quitar el pago acordado de ${row.name} en este proyecto?`)) return;
+  teamPaySaving.value = row.user_id;
+  teamPayError.value = '';
+  try {
+    const response = await apiFetch(`/api/projects/${props.id}/team-payments/${row.user_id}`, { method: 'DELETE' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo quitar el pago al equipo.');
+    applyTeamPayRoster(data, row.user_id);
+  } catch (err) {
+    teamPayError.value = err.message;
+  } finally {
+    teamPaySaving.value = null;
+  }
+}
+
 const isOverdue = computed(() => {
   if (!project.value?.deadline) return false;
   if (['Entregado', 'Cancelado'].includes(project.value.status)) return false;
@@ -872,7 +1054,10 @@ async function fetchTeamDirectory() {
 async function loadAll() {
   loadError.value = '';
   try {
-    await Promise.all([fetchProject(), fetchTasks(), fetchDeliverables(), fetchUpdates(), fetchPayments(), fetchTeamDirectory(), fetchTemplates()]);
+    await Promise.all([
+      fetchProject(), fetchTasks(), fetchDeliverables(), fetchUpdates(), fetchPayments(),
+      fetchTeamDirectory(), fetchTemplates(), fetchTeamPayments()
+    ]);
   } catch (err) {
     loadError.value = err.message;
   }
@@ -908,6 +1093,9 @@ async function saveLeader(userId) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Error al asignar el líder.');
     project.value = { ...project.value, ...data.project };
+    // La tarjeta de pagos ES el equipo: si cambia quién lo lleva, cambia a
+    // quién hay que pagarle y con qué papel.
+    await refreshTeamPayments();
   } catch (err) {
     alert('No se pudo asignar el líder: ' + err.message);
   }
@@ -925,6 +1113,7 @@ async function addCollaborator() {
     if (!response.ok) throw new Error(data.error || 'Error al agregar el colaborador.');
     project.value = { ...project.value, ...data.project };
     collaboratorToAdd.value = '';
+    await refreshTeamPayments();
   } catch (err) {
     alert('No se pudo agregar el colaborador: ' + err.message);
   }
@@ -936,6 +1125,7 @@ async function removeCollaborator(userId) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Error al quitar el colaborador.');
     project.value = { ...project.value, ...data.project };
+    await refreshTeamPayments();
   } catch (err) {
     alert('No se pudo quitar el colaborador: ' + err.message);
   }
@@ -1772,6 +1962,141 @@ onMounted(() => {
   padding: 1rem 0.5rem;
   border: 1px dashed var(--border-color);
   border-radius: 10px;
+}
+
+/* Pagos al equipo */
+.teampay-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.teampay-total {
+  font-size: 0.82rem;
+  color: var(--text-sub);
+}
+
+.teampay-total strong {
+  color: var(--text-main);
+}
+
+.teampay-note {
+  margin: 0.35rem 0 0.9rem;
+}
+
+.teampay-empty {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.teampay-error {
+  color: var(--accent-rose);
+  font-size: 0.8rem;
+  margin-bottom: 0.6rem;
+}
+
+.teampay-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(320px, 1.4fr);
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--border-soft, rgba(0, 0, 0, 0.08));
+}
+
+.teampay-person {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+
+.teampay-person small {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+/* El papel va SIEMPRE escrito y no solo coloreado: el oliva y el ámbar son el
+   mismo color con deuteranopía. */
+.teampay-role {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-radius: 9999px;
+  padding: 0.12rem 0.5rem;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.teampay-role.is-lider {
+  background: rgba(111, 129, 37, 0.14);
+  border-color: rgba(111, 129, 37, 0.35);
+  color: var(--text-sub);
+}
+
+.teampay-role.is-colaborador {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.3);
+  color: var(--text-sub);
+}
+
+.teampay-role.is-externo {
+  background: rgba(234, 88, 12, 0.12);
+  border-color: rgba(234, 88, 12, 0.32);
+  color: var(--text-sub);
+}
+
+.teampay-fields {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.teampay-amount {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 0 9.5rem;
+}
+
+.teampay-amount span {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.teampay-fields .form-input {
+  border-radius: 10px;
+}
+
+.teampay-clear {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 50%;
+}
+
+.teampay-clear:hover:not(:disabled) {
+  color: var(--accent-rose);
+}
+
+.teampay-pending {
+  margin-top: 0.7rem;
+}
+
+@media (max-width: 760px) {
+  .teampay-row {
+    grid-template-columns: 1fr;
+  }
+
+  .teampay-fields {
+    flex-wrap: wrap;
+  }
 }
 
 /* Equipo y Plazo */

@@ -14,6 +14,7 @@ import { LeadRoutingService } from './services/leadRoutingService.js';
 import { ProjectService } from './services/projectService.js';
 import { normalizeProjectType, projectTypeLabel, requiresAcademicFields } from './services/projectType.js';
 import { TaskService } from './services/taskService.js';
+import { ProjectTeamPaymentService } from './services/projectTeamPaymentService.js';
 import { TaskTemplateService } from './services/taskTemplateService.js';
 import { QuoteService } from './services/quoteService.js';
 import { ContractService } from './services/contractService.js';
@@ -234,6 +235,7 @@ const projectNoticeService = new ProjectNoticeService({
   projectSettingsService
 });
 const projectService = new ProjectService({ clientAccountService, emailService, projectNoticeService });
+const projectTeamPaymentService = new ProjectTeamPaymentService();
 const taskService = new TaskService();
 const taskTemplateService = new TaskTemplateService();
 const quoteService = new QuoteService();
@@ -6360,6 +6362,77 @@ app.delete('/api/projects/:id/collaborators/:userId', requireAuth, requirePermis
   } catch (error) {
     console.error('❌ Error al quitar el colaborador:', error);
     res.status(500).json({ error: 'Error al quitar el colaborador.', details: error.message });
+  }
+});
+
+/**
+ * Pagos al equipo del proyecto: cuánto se le va a pagar al líder y a cada
+ * colaborador por ESTE proyecto.
+ *
+ * Permiso propio (`projects.pay`) y no `projects.view`, porque acá hay
+ * importes y la regla del módulo es que en Proyectos no se muestran: para
+ * quien no lo tenga, el detalle del proyecto se ve exactamente como siempre.
+ * Ver los montos y fijarlos van con el mismo permiso —quien puede mirar lo que
+ * cobra cada quien es quien lo decide— al revés que Finanzas, donde verificar
+ * un ingreso tiene el suyo aparte.
+ *
+ * Lo que se guarda es el COMPROMISO, no la plata que salió: el desembolso se
+ * registra en Finanzas → Salarios, con su estado, su cuenta y sus
+ * comprobantes, y nada de esto entra en el Resumen Financiero.
+ */
+app.get('/api/projects/:id/team-payments', requireAuth, requirePermission('projects.pay'), async (req, res) => {
+  try {
+    const roster = await projectTeamPaymentService.rosterForProject(req.params.id);
+    if (!roster) return res.status(404).json({ error: 'Proyecto no encontrado.' });
+    res.json(roster);
+  } catch (error) {
+    console.error('❌ Error al obtener los pagos al equipo del proyecto:', error);
+    res.status(500).json({ error: 'Error al obtener los pagos al equipo del proyecto.', details: error.message });
+  }
+});
+
+/**
+ * Fija (o corrige) lo que se le paga a una persona por este proyecto. Un monto
+ * vacío borra el acuerdo, que no es lo mismo que guardar un cero.
+ *
+ * Pasa por `guardProjectManageable` como el resto de la gestión del equipo: un
+ * proyecto que todavía espera la verificación de su primer pago no se trabaja,
+ * así que tampoco se le reparte. Quien fija el monto sale de la SESIÓN y nunca
+ * del cuerpo, igual que el autor de un alta manual de lead.
+ */
+app.put('/api/projects/:id/team-payments/:userId', requireAuth, requirePermission('projects.pay'), async (req, res) => {
+  try {
+    if (!await guardProjectManageable(req.params.id, res)) return;
+    const { amount, notes } = req.body || {};
+    const roster = await projectTeamPaymentService.setAmount(req.params.id, req.params.userId, {
+      amount,
+      notes,
+      actorId: req.user?.id || null
+    });
+    if (!roster) return res.status(404).json({ error: 'Proyecto no encontrado.' });
+    res.json(roster);
+  } catch (error) {
+    if (error.code === 'INVALID_AMOUNT' || error.code === 'USER_NOT_FOUND') {
+      return res.status(400).json({ error: error.message });
+    }
+    if (error.code === 'NOT_IN_TEAM') {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
+    console.error('❌ Error al asignar el pago al equipo del proyecto:', error);
+    res.status(500).json({ error: 'Error al asignar el pago al equipo del proyecto.', details: error.message });
+  }
+});
+
+/** Quita el acuerdo de pago de una persona en este proyecto. */
+app.delete('/api/projects/:id/team-payments/:userId', requireAuth, requirePermission('projects.pay'), async (req, res) => {
+  try {
+    if (!await guardProjectManageable(req.params.id, res)) return;
+    const roster = await projectTeamPaymentService.remove(req.params.id, req.params.userId);
+    if (!roster) return res.status(404).json({ error: 'Proyecto no encontrado.' });
+    res.json(roster);
+  } catch (error) {
+    console.error('❌ Error al quitar el pago al equipo del proyecto:', error);
+    res.status(500).json({ error: 'Error al quitar el pago al equipo del proyecto.', details: error.message });
   }
 });
 

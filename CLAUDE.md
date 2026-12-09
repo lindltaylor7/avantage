@@ -293,6 +293,51 @@ antes de tocar el arranque de producción.
 - En el módulo de **proyectos no se muestran importes** (ni en la lista, ni en el detalle, ni en sus
   notificaciones): el dinero se consulta en Finanzas, que tiene su propio permiso. Los avisos de
   bloqueo se refieren al pago por su código (`finance_income.code`), nunca por su monto.
+  **La única excepción es cuánto se le paga al EQUIPO** (`project_team_payments`,
+  `projectTeamPay.js` con test + `projectTeamPaymentService.js`, `/api/projects/:id/team-payments*`,
+  tarjeta «Pagos al equipo» en `ProjectDetailView.vue`), y la excepción se sostiene porque es **otro
+  dinero**: la regla protege lo que el CLIENTE paga —el precio, las cuotas, lo cobrado—, que es de
+  Finanzas y se consulta ahí; esto es lo que la empresa le paga a quien hace el trabajo, se decide
+  al repartir el proyecto y no se puede decidir sin ver el equipo. Igual va detrás de su propio
+  permiso, **`projects.pay`**, así que para quien no lo tenga la pantalla se ve exactamente como
+  siempre. No es `projects.view` —si no, cualquiera que lleve un proyecto vería cuánto cobran sus
+  compañeros— ni `finance.view`, que abre la caja entera: quien decide lo que se le paga al equipo
+  de un proyecto es quien lo coordina, el mismo reparto que hizo `collections.view`. Se siembra a
+  quien ya tiene `finance.view`, que es quien hoy ve importes, así que nadie pasa a ver algo nuevo
+  al desplegar.
+  **Tabla propia y no unas columnas en `project_collaborators`**: el líder no está en esa tabla
+  —vive en `projects.leader_id`—, así que la mitad del equipo no tendría dónde guardar su monto, y
+  un acuerdo tiene que sobrevivir a que a la persona la saquen del equipo (quitarla ahí se llevaría
+  la fila, y lo acordado es un compromiso que hay que resolver, no algo que se borre solo). Tampoco
+  es el `acuerdo` de `finance_salaries`: aquel es **uno por proyecto** (409 si se repite) y es para
+  quien CONSIGUIÓ el lead, una comisión de venta como la de la setter; esto es para quien HACE el
+  trabajo, que son varios y con dos papeles. Mezclarlos obligaría a levantar ese único y entonces
+  «el acuerdo del proyecto» dejaría de poder consultarse: habría que adivinar cuál de las filas es
+  la del vendedor.
+  Lo que se guarda es el **compromiso y no la plata que salió** —la misma distinción que
+  `finance_salaries` hace entre `acuerdo` y `pago`—, así que **no resta en `getOverview()`**:
+  contarlo como egreso descontaría del Balance Neto en Caja dinero que sigue en la cuenta. El
+  desembolso se registra en Finanzas → Salarios, que es donde tiene estado, cuenta y comprobantes,
+  y la tarjeta lo dice.
+  El **papel (líder / colaborador) no se guarda**: se deriva del equipo actual en cada lectura
+  (`teamPayRoleFor()`), igual que `is_locked` de un hito y que el porcentaje de un pago de la
+  planilla — guardado, cambiar de líder dejaría al anterior rotulado «Líder» para siempre y la
+  misma pantalla diría dos cosas. El líder gana sobre colaborador, así que quien figura en los dos
+  lados sale una sola vez. Y quien tiene monto y ya **no** está en el equipo no desaparece: sale al
+  final marcado «Ya no está en el equipo», porque esconderlo es perder un compromiso que alguien
+  tomó; se le puede corregir o quitar el monto, pero no crear uno nuevo (409 `NOT_IN_TEAM` — pagar
+  por un proyecto a quien no lo trabaja es casi siempre haberse equivocado de proyecto). Dejar
+  **corregir lo que ya existe** es la misma razón por la que el control de duplicados de leads mira
+  solo los campos que cambian: un tope que impide arreglar justo lo que hay que resolver.
+  **Un monto vacío borra el acuerdo y no guarda un cero** (`normalizeTeamPayAmount()`, con el
+  reparto de tres respuestas de `normalizeProjectType()`): cero afirma que a esa persona no se le
+  paga, que es distinto de que todavía nadie lo haya decidido — el mismo tercer estado de
+  `leads.qualified`. El negativo se **rechaza** en vez de pasarlo por `Math.abs()` como la planilla:
+  allá el signo es una convención de almacenamiento que hay que proteger, acá el importe es
+  positivo por definición y un «-500» es alguien que escribió otra cosa. La lista trae a **todo el
+  equipo**, tenga monto o no, porque la pregunta que trae a alguien a esa tarjeta es «¿a quién le
+  falta?» (misma decisión que la lista de «Horarios del equipo»), y el total se suma **en céntimos**
+  o 333,33 · 333,33 · 333,34 no da 1000 y la tarjeta dice un céntimo menos que sus propias filas.
 - Las **plantillas de tareas** (`task_templates` + `task_template_items`, `taskTemplateService.js`)
   guardan un conjunto de tareas con nombre y, opcionalmente, la universidad a la que pertenece. Un
   proyecto sin tareas sugiere por defecto la plantilla de su universidad (la del lead), o la

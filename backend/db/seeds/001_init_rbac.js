@@ -37,6 +37,7 @@ const PERMISOS = [
   { key: 'availability.view', label: 'Disponibilidad' },
   { key: 'documents.view', label: 'Documentos' },
   { key: 'projects.view', label: 'Proyectos' },
+  { key: 'projects.pay', label: 'Pagos al equipo del proyecto (ver y asignar montos)' },
   { key: 'deliverables.view', label: 'Entregables' },
   { key: 'calendar.view', label: 'Calendario' },
   { key: 'collections.view', label: 'Cobranzas' },
