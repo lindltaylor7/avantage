@@ -39,7 +39,11 @@
 export const BRIDGE_SCHEMAS = {
   tiktokLeads: { nombre: 'tiktok-leads', version: 2 },
   metaReconciliation: { nombre: 'meta-reconciliation', version: 2 },
-  attributionConflicts: { nombre: 'attribution-conflicts', version: 1 }
+  attributionConflicts: { nombre: 'attribution-conflicts', version: 1 },
+  // El historial de mensajes por lead. Es el puente más grande de los cuatro
+  // —una fila por mensaje y no por lead— así que es el que más depende de que
+  // el sobre diga cuántas filas hay y cuántas vinieron.
+  leadMessages: { nombre: 'lead-messages', version: 1 }
 };
 
 /**

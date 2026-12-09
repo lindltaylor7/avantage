@@ -39,6 +39,8 @@ import { TikTokLeadsService } from './services/tiktokLeadsService.js';
 import { AttributionConflictService } from './services/attributionConflictService.js';
 import { TikTokConversionsService, TIKTOK_EVENT_NAMES } from './services/tiktokConversionsService.js';
 import { CampaignExportService } from './services/campaignExportService.js';
+import { LeadMessageTrailService } from './services/leadMessageTrailService.js';
+import { BRIDGE_SCHEMAS, bridgeEnvelope } from './services/bridgeContract.js';
 import { UserService, MIN_PASSWORD_LENGTH } from './services/userService.js';
 import { RoleService } from './services/roleService.js';
 import { ProjectUpdateService } from './services/projectUpdateService.js';
@@ -244,7 +246,14 @@ const leadStageChangeService = new LeadStageChangeService();
 const leadReportService = new LeadReportService({ leadService, stageChangeService: leadStageChangeService });
 const campaignService = new CampaignService();
 const metaAdsService = new MetaAdsService();
-const campaignExportService = new CampaignExportService({ campaignService });
+/*
+ * El historial de conversaciones por lead. No tiene tablas propias: son
+ * `whatsapp_messages` y `page_messages` mirados desde el trabajo de medir
+ * anuncios, y se le inyecta al exportable para que la hoja "Mensajes" y la de
+ * "Ruta de leads" hablen de los mismos leads.
+ */
+const leadMessageTrailService = new LeadMessageTrailService();
+const campaignExportService = new CampaignExportService({ campaignService, leadMessageTrailService });
 const userService = new UserService();
 const leadRoutingService = new LeadRoutingService({ userService });
 const roleService = new RoleService();
@@ -5660,7 +5669,19 @@ app.get('/api/campaigns/performance/export', requireAuth, requirePermission('cam
       ? String(campaignIds).split(',').map((v) => Number(v.trim())).filter(Number.isFinite)
       : null;
 
-    const { workbook, filename } = await campaignExportService.buildWorkbook({ from, to, campaignIds: ids });
+    /*
+     * La hoja "Mensajes" va solo para quien tiene `campaigns.messages`: son
+     * conversaciones privadas de clientes, así que quién puede leerlas se
+     * decide acá y no dentro del armador del libro. No se responde 403 cuando
+     * falta —el resto del archivo es exactamente el de siempre y sigue siendo
+     * suyo—: la hoja no se agrega y la hoja "Cómo leer este libro" dice por
+     * qué, que es mejor que un libro al que le falta algo en silencio.
+     */
+    const includeMessages = !!req.user.permissions?.includes('campaigns.messages');
+
+    const { workbook, filename } = await campaignExportService.buildWorkbook({
+      from, to, campaignIds: ids, includeMessages
+    });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     await workbook.xlsx.write(res);
@@ -5670,6 +5691,63 @@ app.get('/api/campaigns/performance/export', requireAuth, requirePermission('cam
     // Si ya se empezó a escribir el libro no se puede responder JSON.
     if (res.headersSent) return res.end();
     res.status(500).json({ error: 'Error al exportar el rendimiento de campañas.', details: error.message });
+  }
+});
+
+/**
+ * Puente de lectura del historial de conversaciones: una fila por mensaje.
+ *
+ * Es la misma hoja "Mensajes" del exportable, en JSON y paginada, para quien
+ * quiera cruzarla desde otra herramienta sin bajar el .xlsx. **Solo lectura**:
+ * no hay POST, no marca nada como leído y no toca el funnel.
+ *
+ * Va con el sobre de `bridgeContract.js` —`total_filas`, `filas`, `offset`,
+ * `limites`, `recortado`, `avisos`— y no con una lista pelada, por la razón de
+ * siempre: una entrega recortada en silencio parece completa, y "están todos"
+ * y "están todos los que miré" se escriben igual. Acá eso importa más que en
+ * los otros tres puentes, porque una fila es un mensaje y no un lead: el tope
+ * se choca con unos pocos cientos de conversaciones.
+ *
+ * `desde` nunca puede bajar del piso del alcance (`MESSAGE_TRAIL_FLOOR`): el
+ * piso es la decisión de la dirección sobre qué se publica, y pedir más atrás
+ * devuelve el piso con el aviso de que la conversación sale cortada por
+ * arriba.
+ *
+ * El permiso es `campaigns.messages` y no `campaigns.view`: aquel son cifras
+ * de inversión, esto son conversaciones privadas de clientes.
+ */
+app.get('/api/campaigns/lead-messages', requireAuth, requirePermission('campaigns.messages'), async (req, res) => {
+  try {
+    const { desde = null, hasta = null, offset = 0, limite = null, leads = null } = req.query;
+    /*
+     * `leads` acota a fichas concretas, separadas por coma, igual que
+     * `campaignIds` en el exportable. Lo que no sea un número se descarta en
+     * vez de romper la consulta: un id mal escrito en una URL no puede
+     * devolver la conversación de otra persona.
+     */
+    const leadIds = leads
+      ? String(leads).split(',').map((v) => Number(v.trim())).filter(Number.isFinite)
+      : null;
+
+    const entrega = await leadMessageTrailService.list({
+      desde, hasta, leadIds, offset: Number(offset) || 0, limit: limite ? Number(limite) : undefined
+    });
+
+    res.json({
+      ...bridgeEnvelope({
+        esquema: BRIDGE_SCHEMAS.leadMessages,
+        totalFilas: entrega.totalFilas,
+        filas: entrega.filas,
+        offset: entrega.offset,
+        limites: entrega.limites,
+        avisos: entrega.avisos
+      }),
+      resumen: entrega.resumen,
+      mensajes: entrega.rows
+    });
+  } catch (error) {
+    console.error('❌ Error al leer el historial de conversaciones:', error);
+    res.status(500).json({ error: 'Error al leer el historial de conversaciones.', details: error.message });
   }
 });
 

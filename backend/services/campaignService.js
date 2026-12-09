@@ -633,6 +633,38 @@ export class CampaignService {
           // solo saludó (ver `onlyGreeted`): sin la universidad, un lead que
           // sí contó dónde estudia figuraría como que solo saludó.
           'dni', 'university',
+          /*
+           * POR QUÉ se perdió el lead.
+           *
+           * `row()` ya lo publicaba (`lossReason: lead?.loss_reason`) y esta
+           * lista no lo traía, así que la columna "Motivo de la pérdida" del
+           * exportable decía "Sin registrar" en las 450 filas descartadas o
+           * perdidas del corte del 07/12/2026 mientras las tarjetas del
+           * tablero mostraban sus etiquetas. Es el mismo fallo silencioso que
+           * tenían "Citas agendadas", "Citas asistidas" y "Leads cobrados"
+           * hasta el 12/11/2026: una columna declarada y nunca escrita no
+           * rompe nada y se lee como un cero — con ella así, ningún motivo de
+           * pérdida existía para marketing.
+           */
+          'loss_reason',
+          /*
+           * La ficha académica y la edad, que es lo que contesta la pregunta
+           * por la que se pidió todo esto: qué anuncios traen egresados de
+           * hace años, a los que no se puede atender. `academic_status` es el
+           * grado de instrucción ACTUAL (Egresado, Bachiller, Titulado…) y es
+           * el dato que de verdad existe; el AÑO de egreso no está en ninguna
+           * columna del sistema y por eso la hoja lo dice en vez de deducirlo
+           * (ver la hoja "Cómo leer este libro").
+           */
+          'academic_status', 'academic_cycle', 'academic_level', 'birth_date',
+          /*
+           * El texto libre de la ficha. Es donde quedan las respuestas del
+           * formulario que no calzaron en ningún campo (ver
+           * `extractMetaLeadForm`) y lo que escribió quien cargó el lead a
+           * mano, así que es la otra mitad de "qué dijo este contacto" — la
+           * primera son sus mensajes.
+           */
+          'additional_notes',
           // Las columnas con las que `leadOrigin()` contesta de dónde salió.
           ...LEAD_ORIGIN_COLUMNS.filter((c) => c !== 'created_at')),
       db('whatsapp_bot_sessions').whereIn('wa_id', waIds)
@@ -1099,6 +1131,35 @@ export class CampaignService {
       await this.#nonAttributedContacts({ from, to }, atribuidos)
     );
 
+    /*
+     * La bitácora de la setter (`lead_notes`), en UNA consulta para toda la
+     * hoja y no una por fila. Es el otro texto libre de la ficha —el de
+     * `additional_notes` lo escribe el prospecto o quien carga el lead; esto
+     * son los apuntes internos de "en qué se quedó la conversación"— y es lo
+     * que el dueño pidió como «descripción / notas de la setter».
+     *
+     * Se publican TODAS y de la más vieja a la más nueva, no la última: una
+     * bitácora de la que solo se ve el último apunte no dice cómo se llegó
+     * ahí, que es justo lo que se viene a leer. Cada una lleva su fecha y su
+     * autor, porque la bitácora guarda el nombre a propósito para que la nota
+     * siga diciendo quién la escribió aunque la cuenta ya no exista.
+     */
+    const todosLosLeads = [...new Set(
+      [...contacts, ...organicos].map((c) => c.lead?.id).filter(Boolean)
+    )];
+    const notesByLead = new Map();
+    if (todosLosLeads.length) {
+      const notes = await db('lead_notes')
+        .whereIn('lead_id', todosLosLeads)
+        .orderBy([{ column: 'lead_id' }, { column: 'created_at' }, { column: 'id' }])
+        .select('lead_id', 'body', 'author_name', 'created_at');
+      for (const note of notes) {
+        const previas = notesByLead.get(note.lead_id) || [];
+        previas.push(note);
+        notesByLead.set(note.lead_id, previas);
+      }
+    }
+
     const row = (c) => {
       const campaign = campaignByAd.get(c.sourceId) || null;
       const ad = this.#resolveContactAd(c, campaign, campaign ? metaAdsByCampaign.get(campaign.id) || [] : []);
@@ -1122,6 +1183,24 @@ export class CampaignService {
         email: lead?.email || null,
         career: lead?.field_of_study || null,
         topic: lead?.topic || null,
+        /*
+         * La ficha académica del lead, que es lo que marketing cruza contra el
+         * anuncio: la universidad, el grado de instrucción actual (Egresado,
+         * Bachiller…), el ciclo si está estudiando y el nivel del trabajo que
+         * busca. Son cuatro columnas distintas a propósito — `academic_status`
+         * es qué ES hoy y `academic_level` qué BUSCA (pregrado/maestría), y
+         * mezclarlas haría que "egresado" y "tesis de pregrado" se contaran
+         * como el mismo dato.
+         */
+        university: lead?.university || null,
+        academicStatus: lead?.academic_status || null,
+        academicCycle: lead?.academic_cycle ?? null,
+        academicLevel: lead?.academic_level || null,
+        birthDate: lead?.birth_date || null,
+        // El texto libre de la ficha y la bitácora interna: son dos cosas y se
+        // publican en dos columnas (ver la consulta de `lead_notes`).
+        additionalNotes: lead?.additional_notes || null,
+        setterNotes: lead ? notesByLead.get(lead.id) || [] : [],
 
         // ── De dónde salió ──
         platform: origin.platform,

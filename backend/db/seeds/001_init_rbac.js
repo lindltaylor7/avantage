@@ -28,6 +28,7 @@ const PERMISOS = [
   { key: 'setter.filter_assignee', label: 'Filtrar el Setter Funnel por responsable (ver el tablero de cada persona)' },
   { key: 'database.view', label: 'Base de Datos' },
   { key: 'campaigns.view', label: 'Campañas' },
+  { key: 'campaigns.messages', label: 'Campañas: historial de conversaciones por lead' },
   { key: 'webhooks.view', label: 'Webhooks' },
   { key: 'social.view', label: 'Interacciones (Facebook)' },
   { key: 'instagram.view', label: 'Instagram' },
