@@ -775,6 +775,18 @@ async function fetchProjects() {
   }
 }
 
+/*
+ * Todo lo del cliente en una línea de `title`: en la columna solo entra su
+ * nombre, pero el correo y el celular no se pueden perder — son con lo que se
+ * le escribe o se le llama. Siguen enteros en la ficha del proyecto, y el
+ * buscador los sigue mirando.
+ */
+function clientTitle(project) {
+  return [project.client_name, project.client_email, project.client_phone]
+    .filter(Boolean)
+    .join(' · ') || 'Este proyecto no tiene datos del cliente.';
+}
+
 function lockedTitle(project) {
   return `El proyecto se puede consultar pero no gestionar hasta que Finanzas verifique ` +
     `el primer pago (${project.initial_payment?.code || 'ingreso'}).`;
@@ -1077,9 +1089,15 @@ onMounted(() => {
 
 .pl-type-filter { display: flex; gap: 0.25rem; }
 
+/*
+ * "Todos" se queda con lo que ocupa su palabra y los dos tipos se reparten el
+ * resto: en tres partes iguales, "Académico" y "Empresarial" salían cortados
+ * ("Académ…") mientras "Todos" sobraba espacio.
+ */
 .pl-type-btn {
-  flex: 1;
-  padding: 0.22rem 0.3rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.22rem 0.35rem;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   background: var(--surface-1);
@@ -1094,6 +1112,7 @@ onMounted(() => {
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
+.pl-type-btn:first-child { flex: 0 0 auto; }
 .pl-type-btn:hover { border-color: var(--border-strong); }
 
 /* El elegido va con el tinte del primario y el texto en `--on-tint-strong`,
@@ -1136,6 +1155,14 @@ onMounted(() => {
 }
 
 .pl-group-head:hover { background: var(--surface-2); }
+
+/* El contorno por defecto del navegador es un rectángulo negro de borde a
+   borde encima de una franja de color: se cambia por el realce del panel, que
+   se ve igual de claro sin tapar el grupo. */
+.pl-group-head:focus-visible {
+  outline: 2px solid var(--border-glow);
+  outline-offset: -2px;
+}
 
 .pl-group-caret {
   color: var(--text-muted);

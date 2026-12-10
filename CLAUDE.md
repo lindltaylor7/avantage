@@ -416,6 +416,18 @@ antes de tocar el arranque de producción.
   proyecto** y no todo: las tareas, los entregables y la línea de tiempo no los toca ese modal.
   Borrar el proyecto abierto **navega de vuelta a la lista**, o la ficha quedaría pidiéndole al
   servidor algo que ya no existe y mostrando su propio error.
+- **Una función que la plantilla llama y el script no define NO rompe la compilación**
+  (`projectViewBindings.test.js`). Vue resuelve esos nombres al dibujar, así que `npm run build`
+  pasa igual y lo que falla es el primer render: el `v-for` entero aborta y la pantalla queda con
+  sus cabeceras y sus cuentas correctas y ni una fila debajo. Pasó de verdad el 10/12/2026 —
+  `clientTitle()` se perdió al sacar de `ProjectsLayout` el código que solo servía a la tabla
+  vieja, porque estaba escrita entre dos funciones que sí sobraban— y desde afuera se ve como «no
+  se muestran los proyectos», que manda a buscar el fallo en la API. El test lee los archivos de
+  las tres vistas del módulo y compara lo que la plantilla invoca contra lo que el `<script
+  setup>` declara o importa; se acota a Proyectos a propósito, porque es un análisis de texto y no
+  un intérprete, y sobre las cuarenta vistas del panel acabaría marcando construcciones legítimas
+  — un test con falsos positivos se termina ignorando entero. Lleva además una prueba de sí mismo:
+  sin ella, un extractor que no encuentra nada pasaría los tres casos sin comprobar nada.
 - **Las tareas de un proyecto se ven como Kanban o como tabla** (conmutador en la ficha, `taskView`
   en `localStorage`). Es el mismo recurso y las mismas razones que las dos pestañas de Entregables
   y las dos vistas del Setter Funnel: el Kanban contesta «¿qué está en curso?» y se arrastra, y la
