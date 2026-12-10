@@ -25,6 +25,14 @@ import {
 
 const LEER = (relativo) => fs.readFileSync(path.join(process.cwd(), relativo), 'utf8');
 
+/*
+ * Las pantallas del módulo de Proyectos. `ProjectsLayout` es la columna con la
+ * lista —antes era `ProjectsView`, la tabla a pantalla completa— y
+ * `ProjectDetailView` es la ficha. Las dos dibujan la píldora de estado, y son
+ * las dos que la tenían copiada.
+ */
+const PROJECT_VIEWS = ['src/views/ProjectsLayout.vue', 'src/views/ProjectDetailView.vue'];
+
 test('los seis estados van en el orden del camino del proyecto, no en el alfabético', () => {
   /*
    * De este orden depende el orden de los grupos del tablero: "Cancelado"
@@ -100,7 +108,7 @@ test('los seis colores están definidos una sola vez, en style.css', () => {
 });
 
 test('ninguna vista de Proyectos vuelve a definir los colores de estado', () => {
-  for (const vista of ['src/views/ProjectsView.vue', 'src/views/ProjectDetailView.vue']) {
+  for (const vista of PROJECT_VIEWS) {
     const source = LEER(vista);
     const estilos = source.slice(source.indexOf('<style'));
     for (const status of PROJECT_STATUSES) {
@@ -120,7 +128,7 @@ test('ninguna vista de Proyectos vuelve a escribir la lista de estados a mano', 
    * un estado al catálogo lo deja sin color en esa pantalla y en ninguna otra,
    * que es exactamente como estaba antes.
    */
-  for (const vista of ['src/views/ProjectsView.vue', 'src/views/ProjectDetailView.vue']) {
+  for (const vista of PROJECT_VIEWS) {
     const source = LEER(vista);
     assert.equal(
       /'En Desarrollo':\s*'status-en-desarrollo'/.test(source),

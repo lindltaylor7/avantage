@@ -375,56 +375,74 @@ antes de tocar el arranque de producción.
   guardar; el líder lleva anillo y estrella, y si además figura como colaborador no se repite. Los
   usuarios **no tienen foto** hoy: el template ya usa `member.avatar_url` si existe, así que
   agregarla después es sumar la columna y el formulario de carga, sin tocar la tabla.
-- **La lista de Proyectos es un tablero agrupado y no una tabla corrida** (`ProjectsView.vue`).
-  Una lista plana no contesta la pregunta con la que se entra a esa pantalla —«¿qué está trabado y
-  qué está por entregarse?»—: obliga a recorrer la columna Estado fila por fila. Agrupada, el
-  tamaño de cada grupo ES la respuesta. Se agrupa por **estado, tipo o líder** —los tres repartos
-  con los que se mira un proyecto: en qué va, de qué negocio es y quién lo lleva—, más «sin
-  agrupar», que para buscar uno concreto es mejor que seis grupos.
-  Es **UNA sola tabla con un `<tbody>` por grupo** y no una tabla por grupo: así las columnas
-  quedan alineadas entre grupos sin fijarles un ancho a mano, que es lo que hace que seis tablas
-  apiladas se vean como seis tablas. Y una sola cabecera pegajosa arriba en vez de repetirla en
-  cada grupo: acá todos los grupos tienen las mismas columnas, y la de arriba se queda a la vista
-  al desplazar, que es para lo que servía la repetición.
-  Los **nueve anchos son porcentajes y suman 100**. Mezclarlos con `rem` parece más preciso y hace
-  lo contrario: con `table-layout: fixed`, si lo fijo más lo porcentual se pasa del ancho de la
-  tabla, el navegador reparte el sobrante a su criterio y las columnas terminan donde ninguno de
-  los dos números decía. Por debajo de `min-width` el tablero se desplaza de lado en vez de
-  aplastarse, y por debajo de 1000 px deja de ser tabla y se vuelve tarjetas (`data-label`), igual
-  que Cobranzas y el Setter Funnel.
-  Cada fila es de **una línea**: el correo y el celular del cliente dejaron de tener renglón propio
-  y viven en el `title` —y en la ficha del proyecto, y el buscador los sigue mirando—, que es lo
-  que hace que entren el doble de proyectos en la pantalla. La **celda de estado va rellena de
-  color** con el nombre escrito encima y sigue siendo el `<select>` que cambia el estado: es la
-  columna que se barre de un vistazo, y una píldora chica dentro de una celda blanca obliga a leer
-  fila por fila. El **tipo conserva columna propia con la palabra escrita** y no se redujo a un
-  emoji pegado al tema: el oliva y el azul son el mismo color con deuteranopía, y un icono solo
-  obliga a pasar el mouse para saber cuál es cuál.
-  Cada grupo lleva una **franja de color** al borde izquierdo de sus filas, y la decide una clase
-  que pone el `<tbody>` y NO un `:has()` sobre la píldora: con `:has()`, un grupo por líder se
-  teñía del estado de cualquiera de sus filas —todas llevan una clase `status-*` en su celda— y el
-  color habría dicho algo que el grupo no dice. Agrupado por tipo o por líder la franja queda
-  neutra, porque ahí el color no significaría nada.
-  Al pie de cada grupo va una **fila de totales** con las tres cifras que no se pueden leer mirando
-  las filas: cuánta gente distinta trabaja ahí, cuánto avanza en promedio y cuántos plazos se
-  pasaron. El promedio es **simple y no ponderado por tareas** —un proyecto es un proyecto, y
-  ponderar haría que el de cuarenta tareas tapara a los otros cinco—, y lo **vencido se repite en
-  la cabecera** del grupo: los grupos se pueden plegar, así que un aviso que solo existe adentro
-  solo lo encuentra quien ya fue a buscarlo (misma razón que la insignia del cierre en Finanzas).
-  Los grupos se arman sobre `visibleProjects` y no sobre la lista cruda: el número que se ve arriba
-  del grupo y las filas que tiene debajo tienen que ser lo mismo, que es la regla por la que el
-  borrado de una columna del funnel filtra sobre lo que el tablero DIBUJA.
-  El criterio elegido y los grupos plegados se **recuerdan** en `localStorage` (entre `try`, porque
-  en una ventana privada el acceso lanza), igual que la vista de Entregables y la del Setter
-  Funnel: son maneras de mirar lo mismo, no un recorte que esconda filas — y la cabecera de un
-  grupo plegado sigue diciendo cuántos tiene adentro, que es justo lo que le falta al interruptor
-  de «no concretados» de Finanzas y por lo que aquel NO se recuerda. Lo plegado se guarda como
-  **JSON y no como una cadena con separador**: las claves llevan adentro el nombre del líder o del
-  estado, y cualquier separador que se elija puede aparecer en uno de ellos.
+- **El módulo de Proyectos es maestro-detalle** (`ProjectsLayout.vue` + rutas anidadas): una
+  columna angosta con la lista al lado del menú del panel, y la ficha del proyecto elegido
+  (`ProjectDetailView`) ocupando el resto. La tabla a pantalla completa que había antes contestaba
+  «¿cómo va la cartera?» y obligaba a salir y volver para mirar dos proyectos seguidos, que es lo
+  que se hace todo el día acá — el trabajo es sobre UN proyecto a la vez.
+  Son **rutas anidadas y no dos estados de una pantalla**: así `/admin/projects/:id` sigue siendo
+  una dirección de verdad —la usan el aviso de proyecto nuevo, el correo del equipo y los enlaces
+  que la gente ya tiene guardados— y el botón «atrás» del navegador hace lo que se espera. El
+  permiso se declara UNA vez, en la madre: `to.meta` llega fusionado con el de todas las rutas que
+  coinciden, así que el guard lo ve igual en las hijas. El índice (`/admin/projects`) es
+  `ProjectsEmptyView`, que dice dos cosas distintas —«elegí un proyecto» o «todavía no hay
+  ninguno», con el botón de alta— por la misma razón que los dos vacíos de la columna: el mismo
+  texto en los dos casos hace creer que se borraron los proyectos.
+  La **columna va agrupada por estado**, con la cuenta en cada cabecera y los grupos plegables
+  (recordados en `localStorage`, entre `try`). Eso **reemplaza al filtro por estado** que había: es
+  el mismo recorte con la cuenta siempre a la vista, y un grupo plegado no esconde nada en
+  silencio, que es justo lo que le falta al interruptor de «no concretados» de Finanzas y por lo
+  que aquel no se recuerda entre visitas. Lo plegado se guarda como **JSON y no como una cadena
+  con separador**: las claves son nombres de estado y cualquier separador puede aparecer en uno.
+  Quedan el buscador y el filtro por **tipo**, que es el otro eje y no se puede contestar
+  plegando.
+  Cada fila son **dos renglones** —el tema arriba, el cliente abajo con su avance— y no uno ni
+  tres: el tema de dos tesis se parece muchísimo y el cliente es lo que las separa, pero la lista
+  tiene que dejar ver diez proyectos sin desplazarse. Los grupos se arman sobre `visibleProjects`
+  y no sobre la lista cruda: el número de la cabecera y las filas de abajo tienen que ser lo mismo.
+  La columna es `position: sticky` con su propio scroll —la ficha es larga y sin eso la lista se
+  va hacia arriba a las dos pantallas, que es lo que este layout vino a evitar—, y la rejilla usa
+  `minmax(0, 1fr)` para la ficha: con `1fr` a secas, el ancho mínimo de sus tablas manda sobre la
+  rejilla y la columna se achica sola hasta desaparecer. Por debajo de 900 px se ve UNA de las dos
+  —la lista mientras no haya proyecto elegido, la ficha cuando lo hay—, y el «← Volver a
+  Proyectos» de la ficha pasa a salir **solo ahí**: en el escritorio la lista ya está al lado.
+  **El modal de editar/eliminar se abre desde la ficha pero vive en la columna.** Se abre desde la
+  ficha porque es donde uno está mirando el proyecto cuando decide corregirle el tema o la fecha;
+  vive en la columna porque lo que edita es una fila de esa lista y guardar tiene que actualizarla
+  en el acto. Las dos puntas se cruzan con `provide`/`inject` —el botón de alta, el de edición y
+  un contador de versión— y no con `emit`: entre las dos hay un `<router-view>`, así que un evento
+  tendría que subir y bajar por la ruta para avisar de algo que pasó dos elementos más arriba. El
+  contador es lo que hace que la ficha se recargue después de guardar, y recarga **solo el
+  proyecto** y no todo: las tareas, los entregables y la línea de tiempo no los toca ese modal.
+  Borrar el proyecto abierto **navega de vuelta a la lista**, o la ficha quedaría pidiéndole al
+  servidor algo que ya no existe y mostrando su propio error.
+- **Las tareas de un proyecto se ven como Kanban o como tabla** (conmutador en la ficha, `taskView`
+  en `localStorage`). Es el mismo recurso y las mismas razones que las dos pestañas de Entregables
+  y las dos vistas del Setter Funnel: el Kanban contesta «¿qué está en curso?» y se arrastra, y la
+  tabla contesta «¿qué falta de cada entregable?», que en el Kanban obliga a recorrer las tres
+  columnas juntando las tarjetas de una misma entrega. La tabla **no pide otra ruta ni vuelve a
+  filtrar por su cuenta**: se arma sobre `visibleTasks`, el mismo conjunto que dibuja el Kanban,
+  así que el filtro por entregable de arriba recorta las dos por igual — dos vistas con criterios
+  propios es como se llega a que cada una diga un número distinto.
+  Va **agrupada por entregable**, en el orden del plan de entregas y con las tareas sueltas al
+  final: son el trabajo interno que no le toca a ninguna entrega (coordinar con el asesor, revisar
+  formato) y ponerlas arriba le daría el primer lugar de la pantalla a lo que no se entrega. Un
+  entregable **sin tareas no sale**: su tarjeta de arriba ya dice «Sin tareas todavía», y cinco
+  grupos vacíos son ruido entre los que sí tienen trabajo. La cabecera lleva el conteo y el avance
+  **también plegada**, porque un grupo cerrado que no dice qué tiene adentro esconde tareas en
+  silencio.
+  La **celda de estado va rellena de color** con el nombre escrito encima y es el control que lo
+  cambia: en una tabla no se puede arrastrar, así que acá el estado se elige (y llama a
+  `moveTaskToStatus()`, el mismo camino que usa el arrastre del Kanban — con dos caminos, el día
+  que uno cambie el otro se queda atrás). Los tres rellenos son los **mismos tokens**
+  `--status-fill-*` de la paleta de estados del módulo y no una segunda paleta para la misma idea:
+  el gris claro de «todavía no empezó», el ámbar de «en marcha» y el verde de «terminado» ya están
+  validados ahí.
 - **Los seis estados de un proyecto viven en un solo sitio**: el catálogo en `src/projectStatus.js`
   (orden, clave de CSS y qué significa cada uno, con test) y la paleta en `src/style.css`, junto al
   sistema de píldoras del panel. Estaban escritos DOS veces —la lista y el mapa a clases en
-  `ProjectsView.vue` y otra vez en `ProjectDetailView.vue`, y la paleta copiada entera en el
+  `ProjectsView.vue` (hoy `ProjectsLayout.vue`) y otra vez en `ProjectDetailView.vue`, y la
+  paleta copiada entera en el
   `<style scoped>` de cada una, en la ficha hasta partida a la mitad con dos colores arriba del
   archivo y los otros cuatro doscientas líneas más abajo—, así que corregir un color en la tabla
   dejaba la ficha del mismo proyecto mostrando otro, y agregar un estado obligaba a tocar cuatro
@@ -432,7 +450,7 @@ antes de tocar el arranque de producción.
   copia en el `<style scoped>` de una vista no rompe nada, simplemente le gana a la compartida en
   esa pantalla y las dos vuelven a separarse.
   El **orden no es alfabético**: es el camino que recorre un proyecto, y de él depende el orden de
-  los grupos del tablero — «Cancelado» antes que «Creado» no significa nada. Un estado que no es
+  los grupos de la columna — «Cancelado» antes que «Creado» no significa nada. Un estado que no es
   del catálogo ordena al **final** y no al principio: es un dato raro, y ponerlo arriba le daría el
   primer lugar de la pantalla a lo que menos se entiende.
   Las píldoras van **rellenas de color con el texto encima** y no teñidas, lo que obliga a elegir
@@ -448,10 +466,11 @@ antes de tocar el arranque de producción.
   Cada relleno es además un **token** (`--status-fill-*`) porque lo necesita algo más que la
   píldora: la franja de color del grupo en el tablero. Con el hex escrito dos veces, corregir uno
   deja la franja de un color y la píldora de otro.
-  Y un cuidado de CSS que costó un fallo: el color del texto de una fila lo pone la **fila** y no
-  la celda. `.projects-table td` es 0,1,1 y `.status-*` es 0,1,0, así que puesto en la celda le
-  ganaba a la paleta y el estado quedaba con texto gris oscuro sobre su relleno oscuro — ilegible
-  justo en la columna que el relleno vino a hacer legible.
+  Y un cuidado de CSS que costó un fallo, y que vale para cualquier tabla que pinte una celda con
+  estas clases: el color del texto de una fila lo pone la **fila** y no la celda. Un selector como
+  `.tasks-table td` es 0,1,1 y `.status-*` (o `.task-status-*`) es 0,1,0, así que puesto en la
+  celda le gana a la paleta y el estado queda con texto gris oscuro sobre su relleno oscuro —
+  ilegible justo en la columna que el relleno vino a hacer legible.
 - Los **proyectos** tienen tareas (`tasks`, N:1) cuyo `% avance = completadas / total`, colaboradores
   (N:N vía `project_collaborators`), un líder (`leader_id` → `users`) y una línea de tiempo de
   hitos con adjuntos opcionales (`project_updates`).

@@ -4,7 +4,8 @@ import LoginView from '../views/LoginView.vue';
 import DashboardView from '../views/DashboardView.vue';
 import LeadsView from '../views/LeadsView.vue';
 import DatabaseView from '../views/DatabaseView.vue';
-import ProjectsView from '../views/ProjectsView.vue';
+import ProjectsLayout from '../views/ProjectsLayout.vue';
+import ProjectsEmptyView from '../views/ProjectsEmptyView.vue';
 import ProjectDetailView from '../views/ProjectDetailView.vue';
 import DeliverablesView from '../views/DeliverablesView.vue';
 import RolesView from '../views/RolesView.vue';
@@ -81,8 +82,26 @@ const router = createRouter({
     { path: '/admin/reporte-general', name: 'general-report', component: GeneralReportView, meta: { requiresAuth: true, permission: 'reports.general' } },
     { path: '/admin/reporte-setters', name: 'setter-report', component: SetterReportView, meta: { requiresAuth: true, permission: 'reports.setters' } },
     { path: '/admin/avisos', name: 'notices', component: NoticesView, meta: { requiresAuth: true, permission: 'notices.send' } },
-    { path: '/admin/projects', name: 'projects', component: ProjectsView, meta: { requiresAuth: true, permission: 'projects.view' } },
-    { path: '/admin/projects/:id', name: 'project-detail', component: ProjectDetailView, props: true, meta: { requiresAuth: true, permission: 'projects.view' } },
+    /*
+     * Proyectos es maestro-detalle: `ProjectsLayout` dibuja la columna con la
+     * lista y las hijas ocupan el panel de la derecha. Son rutas anidadas y no
+     * dos estados de una pantalla para que `/admin/projects/:id` siga siendo
+     * una dirección de verdad — la usan el aviso de proyecto nuevo, el correo
+     * del equipo y los enlaces que la gente ya tiene guardados.
+     *
+     * El permiso se declara UNA vez, en la madre: `to.meta` llega fusionado
+     * con el de todas las rutas que coinciden, así que el guard lo ve igual en
+     * las hijas. Repetirlo sería dos sitios que se pueden separar.
+     */
+    {
+      path: '/admin/projects',
+      component: ProjectsLayout,
+      meta: { requiresAuth: true, permission: 'projects.view' },
+      children: [
+        { path: '', name: 'projects', component: ProjectsEmptyView },
+        { path: ':id', name: 'project-detail', component: ProjectDetailView, props: true }
+      ]
+    },
     { path: '/admin/entregables', name: 'deliverables', component: DeliverablesView, meta: { requiresAuth: true, permission: 'deliverables.view' } },
     { path: '/admin/roles', name: 'roles', component: RolesView, meta: { requiresAuth: true, permission: 'roles.manage' } },
     { path: '/admin/carreras', name: 'careers', component: CareersView, meta: { requiresAuth: true, permission: 'careers.manage' } },

@@ -1,8 +1,12 @@
 ﻿<template>
   <main class="container-fluid project-detail-page">
-    <router-link to="/admin/projects" style="color: var(--accent-cyan); font-size: 0.85rem; text-decoration: none; display: inline-block; margin-bottom: 1rem;">
-      ← Volver a Proyectos
-    </router-link>
+    <!--
+      En el escritorio la lista está siempre a la izquierda, así que "volver"
+      no lleva a ningún lado nuevo: el enlace sale solo en pantalla chica, que
+      es donde el módulo muestra UNA de las dos columnas y este es el único
+      camino de vuelta a la lista.
+    -->
+    <router-link to="/admin/projects" class="pd-back">← Volver a Proyectos</router-link>
 
     <div v-if="loadError" class="info-box" style="border-color: rgba(200, 85, 50, 0.4); margin-bottom: 1.5rem;">
       <h4 style="color: var(--accent-rose);">⚠️ No se pudo cargar el proyecto</h4>
@@ -25,13 +29,26 @@
             > | {{ [project.academic_level, project.field_of_study].filter(Boolean).join(' — ') }}</template>
           </p>
         </div>
-        <span
-          :class="['status-pill', statusClass(project.status)]"
-          :title="projectStatusHint(project.status)"
-          style="font-size: 0.85rem; padding: 0.35rem 0.9rem;"
-        >
-          <span v-if="isLocked">🔒 </span>{{ project.status }}
-        </span>
+        <div class="pd-head-actions">
+          <!-- Corregir el tema, el cliente, el tipo o la fecha se hace desde
+               acá y no desde la lista: es sobre ESTE proyecto, y es donde uno
+               está mirando cuando se da cuenta. El modal vive en la columna
+               porque lo que edita es una fila de esa lista. -->
+          <button
+            v-if="openEditModal"
+            type="button"
+            class="pd-edit-btn"
+            title="Editar el proyecto o eliminarlo"
+            @click="openEditModal(project)"
+          >✏️ Editar</button>
+          <span
+            :class="['status-pill', statusClass(project.status)]"
+            :title="projectStatusHint(project.status)"
+            style="font-size: 0.85rem; padding: 0.35rem 0.9rem;"
+          >
+            <span v-if="isLocked">🔒 </span>{{ project.status }}
+          </span>
+        </div>
       </div>
 
       <!-- Mientras Finanzas no verifique el primer pago, el proyecto se consulta
@@ -361,8 +378,143 @@
           </div>
         </div>
 
+        <!--
+          Dos vistas sobre las MISMAS tareas, igual que las dos pestañas de
+          Entregables y las dos vistas del Setter Funnel: el Kanban contesta
+          "¿qué está en curso?" y se arrastra; la tabla contesta "¿qué falta de
+          cada entregable?", que en el Kanban obliga a recorrer las tres
+          columnas buscando las tarjetas de una misma entrega.
+
+          La tabla NO vuelve a filtrar por su cuenta: se arma sobre
+          `visibleTasks`, el mismo conjunto que el Kanban, así que el filtro por
+          entregable de arriba recorta las dos por igual. Dos vistas con
+          criterios propios es como se llega a que cada una diga un número
+          distinto.
+        -->
+        <div class="tasks-viewbar">
+          <h3 class="tasks-viewbar-title">🗂️ Tareas</h3>
+          <div class="tasks-viewbar-modes" role="group" aria-label="Cómo ver las tareas">
+            <button
+              type="button"
+              class="tasks-viewbar-mode"
+              :class="{ 'is-on': taskView === 'kanban' }"
+              :aria-pressed="taskView === 'kanban'"
+              title="Tablero por estado, se arrastra"
+              @click="setTaskView('kanban')"
+            >📋 Kanban</button>
+            <button
+              type="button"
+              class="tasks-viewbar-mode"
+              :class="{ 'is-on': taskView === 'table' }"
+              :aria-pressed="taskView === 'table'"
+              title="Tabla agrupada por entregable"
+              @click="setTaskView('table')"
+            >📑 Tabla</button>
+          </div>
+        </div>
+
+        <!-- Tabla agrupada por entregable -->
+        <div v-if="taskView === 'table'" class="glass-panel tasks-table-panel">
+          <table v-if="visibleTasks.length > 0" class="tasks-table">
+            <thead>
+              <tr>
+                <th class="tt-col-task">Tarea</th>
+                <th class="tt-col-status">Estado</th>
+                <th class="tt-col-deliverable">Entregable</th>
+                <th class="tt-col-actions"><span class="tt-sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+
+            <tbody v-for="group in tasksByDeliverable" :key="group.key" class="tt-group">
+              <tr class="tt-group-row">
+                <td :colspan="4">
+                  <button
+                    type="button"
+                    class="tt-group-head"
+                    :class="{ 'is-collapsed': isTaskGroupCollapsed(group) }"
+                    :aria-expanded="!isTaskGroupCollapsed(group)"
+                    @click="toggleTaskGroup(group)"
+                  >
+                    <span class="tt-group-caret" aria-hidden="true">▾</span>
+                    <span class="tt-group-name" :title="group.hint">{{ group.icon }} {{ group.label }}</span>
+                    <!-- El conteo y el avance van SIEMPRE, también plegado: un
+                         grupo cerrado que no dice qué tiene adentro esconde
+                         tareas en silencio. -->
+                    <span class="tt-group-count">
+                      {{ group.summary.total }} {{ group.summary.total === 1 ? 'tarea' : 'tareas' }}
+                      · {{ group.summary.done }} completada{{ group.summary.done === 1 ? '' : 's' }}
+                    </span>
+                    <span class="tt-group-bar" :title="`${group.summary.percent}% de avance`">
+                      <span
+                        class="tt-group-bar-fill"
+                        :style="{ width: group.summary.percent + '%', background: progressColor(group.summary.percent) }"
+                      ></span>
+                    </span>
+                    <span class="tt-group-percent">{{ group.summary.percent }}%</span>
+                  </button>
+                </td>
+              </tr>
+
+              <tr v-for="task in group.items" v-show="!isTaskGroupCollapsed(group)" :key="task.id" class="tt-row">
+                <td class="tt-cell-task" data-label="Tarea">
+                  <span class="tt-rail" aria-hidden="true"></span>
+                  <label class="tt-check">
+                    <input
+                      type="checkbox"
+                      :checked="task.status === 'completado'"
+                      :disabled="isLocked"
+                      @change="toggleComplete(task, $event.target.checked)"
+                    />
+                    <span class="tt-task-title" :class="{ 'is-done': task.status === 'completado' }" :title="task.title">
+                      {{ task.title }}
+                    </span>
+                  </label>
+                </td>
+
+                <!-- La celda entera se tiñe del estado, como en el tablero de
+                     Proyectos: es la columna que se barre de un vistazo. Y
+                     sigue siendo el control que lo cambia — en la tabla no se
+                     puede arrastrar, así que acá el estado se elige. -->
+                <td class="tt-cell-status" :class="`task-status-${task.status}`" data-label="Estado">
+                  <select
+                    :value="task.status"
+                    class="tt-status-select"
+                    :disabled="isLocked"
+                    @change="moveTaskToStatus(task, $event.target.value)"
+                  >
+                    <option v-for="col in TASK_COLUMNS" :key="col.key" :value="col.key">{{ col.label }}</option>
+                  </select>
+                </td>
+
+                <td class="tt-cell-deliverable" data-label="Entregable">
+                  <select
+                    v-if="deliverables.length > 0"
+                    class="task-deliverable-select"
+                    :class="{ 'is-loose': !task.deliverable_id }"
+                    :value="task.deliverable_id || ''"
+                    :disabled="isLocked"
+                    @change="moveTaskToDeliverable(task, $event.target.value)"
+                  >
+                    <option value="">📄 Sin entregable</option>
+                    <option v-for="item in deliverables" :key="item.id" :value="item.id">📦 {{ item.title }}</option>
+                  </select>
+                  <span v-else class="tt-muted">—</span>
+                </td>
+
+                <td class="tt-cell-actions" data-label="">
+                  <button v-if="!isLocked" type="button" class="tt-delete" title="Eliminar tarea" @click="removeTask(task)">✕</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <p v-else class="tt-empty">
+            No hay tareas que mostrar con el filtro de entregable que está puesto.
+          </p>
+        </div>
+
         <!-- Kanban de Tareas -->
-        <div class="task-board">
+        <div v-else class="task-board">
           <div
             v-for="col in TASK_COLUMNS"
             :key="col.key"
@@ -586,11 +738,21 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, inject, onMounted, watch } from 'vue';
 import { apiFetch } from '../apiClient.js';
 import { hasPermission } from '../auth.js';
 import { PROJECT_TYPE_META, projectTypeOf } from '../projectType.js';
 import { projectStatusClass, projectStatusHint } from '../projectStatus.js';
+
+/*
+ * El alta y la edición de un proyecto viven en la columna de la izquierda
+ * (`ProjectsLayout`), que es donde está la lista que hay que mantener al día.
+ * Acá solo se pide el botón. Van con valor por defecto `null` para que esta
+ * vista siga funcionando el día que alguien la monte fuera de ese layout: sin
+ * el `provide`, el botón simplemente no sale.
+ */
+const openEditModal = inject('openProjectEditModal', null);
+const projectsVersion = inject('projectsVersion', null);
 import { projectAssignees, projectAssigneesIsFallback } from '../data/projectRoles.js';
 
 const props = defineProps({ id: { type: String, required: true } });
@@ -691,6 +853,140 @@ const deliverableSaving = ref(false);
 const deliverableError = ref('');
 
 const deliverableById = computed(() => new Map(deliverables.value.map((d) => [d.id, d])));
+
+// ------------------------------------------------- LAS DOS VISTAS DE TAREAS
+
+const TASK_VIEW_STORAGE_KEY = 'proyecto.vistaTareas';
+const TASK_COLLAPSED_STORAGE_KEY = 'proyecto.gruposTareasPlegados';
+
+/*
+ * La vista elegida se recuerda entre visitas (entre `try`, porque en una
+ * ventana privada el acceso lanza), igual que la de Entregables y la del
+ * Setter Funnel: son dos maneras de mirar lo mismo, no un recorte que esconda
+ * tareas.
+ */
+function readTaskStored(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : raw;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeTaskStored(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* Ventana privada: se pierde al salir y no pasa nada más. */
+  }
+}
+
+const storedTaskView = readTaskStored(TASK_VIEW_STORAGE_KEY, 'kanban');
+const taskView = ref(storedTaskView === 'table' ? 'table' : 'kanban');
+
+function setTaskView(mode) {
+  taskView.value = mode;
+  writeTaskStored(TASK_VIEW_STORAGE_KEY, mode);
+}
+
+/*
+ * Lo plegado se guarda como JSON y no como una cadena con separador: las
+ * claves llevan el id del entregable, y un JSON roto o de otra forma se
+ * descarta entero —se vuelve a "nada plegado", que es el estado seguro—.
+ */
+function readTaskCollapsed() {
+  try {
+    const parsed = JSON.parse(readTaskStored(TASK_COLLAPSED_STORAGE_KEY, '[]'));
+    return new Set(Array.isArray(parsed) ? parsed.filter((k) => typeof k === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const collapsedTaskGroups = ref(readTaskCollapsed());
+
+function isTaskGroupCollapsed(group) {
+  return collapsedTaskGroups.value.has(group.key);
+}
+
+function toggleTaskGroup(group) {
+  // Se reemplaza el Set en vez de mutarlo: Vue no reacciona a `.add()` sobre
+  // un Set dentro de un ref.
+  const next = new Set(collapsedTaskGroups.value);
+  if (next.has(group.key)) next.delete(group.key);
+  else next.add(group.key);
+  collapsedTaskGroups.value = next;
+  writeTaskStored(TASK_COLLAPSED_STORAGE_KEY, JSON.stringify([...next]));
+}
+
+/**
+ * Las tareas agrupadas por entregable, que es lo que contesta la tabla.
+ *
+ * Se arman sobre `visibleTasks` —el MISMO conjunto que dibuja el Kanban— así
+ * que el filtro por entregable de arriba recorta las dos por igual: el número
+ * que dice la cabecera de un grupo y las filas que tiene debajo tienen que ser
+ * lo mismo.
+ *
+ * El orden es el de `deliverables`, o sea el del plan de entregas, y las
+ * tareas sueltas van al FINAL: son el trabajo interno que no le toca a ninguna
+ * entrega (coordinar con el asesor, revisar formato) y ponerlas arriba daría
+ * el primer lugar de la pantalla a lo que no se entrega.
+ *
+ * Un entregable sin tareas no sale en la tabla: su tarjeta de arriba ya dice
+ * "Sin tareas todavía", y una fila de grupo vacía repetida cinco veces es
+ * ruido entre los que sí tienen trabajo.
+ */
+const tasksByDeliverable = computed(() => {
+  const porEntregable = new Map();
+  const sueltas = [];
+
+  for (const task of visibleTasks.value) {
+    if (!task.deliverable_id) {
+      sueltas.push(task);
+      continue;
+    }
+    const key = String(task.deliverable_id);
+    if (!porEntregable.has(key)) porEntregable.set(key, []);
+    porEntregable.get(key).push(task);
+  }
+
+  const resumen = (items) => {
+    const done = items.filter((t) => t.status === 'completado').length;
+    return {
+      total: items.length,
+      done,
+      percent: items.length === 0 ? 0 : Math.round((done / items.length) * 100)
+    };
+  };
+
+  const grupos = [];
+  for (const item of deliverables.value) {
+    const items = porEntregable.get(String(item.id));
+    if (!items || items.length === 0) continue;
+    grupos.push({
+      key: `d${item.id}`,
+      label: item.title,
+      icon: '📦',
+      hint: item.due_date ? `Fecha pactada: ${formatDate(item.due_date)}` : 'Sin fecha pactada',
+      items,
+      summary: resumen(items)
+    });
+  }
+
+  if (sueltas.length > 0) {
+    grupos.push({
+      key: 'sueltas',
+      label: 'Sin entregable',
+      icon: '📄',
+      hint: 'Trabajo interno que no cuelga de ninguna entrega.',
+      items: sueltas,
+      summary: resumen(sueltas)
+    });
+  }
+
+  return grupos;
+});
 
 /**
  * Las tareas que el tablero muestra. `all` es todo; `none` son las tareas
@@ -1388,14 +1684,405 @@ async function deleteTemplate(template) {
 onMounted(() => {
   loadAll();
 });
+
+/*
+ * Guardar en el modal de edición —que vive en la columna de la izquierda—
+ * cambia el tema, el cliente, el tipo o la fecha de ESTE proyecto, así que la
+ * ficha tiene que volver a leerlo o se queda mostrando lo viejo al lado de una
+ * lista que ya dice lo nuevo.
+ *
+ * Se recarga solo el proyecto y no todo (`loadAll`): las tareas, los
+ * entregables y la línea de tiempo no los toca ese modal, y volver a pedirlos
+ * serían cuatro consultas para refrescar un título.
+ */
+if (projectsVersion) watch(projectsVersion, () => fetchProject());
 </script>
 
 <style scoped>
+/*
+ * La ficha vive dentro del módulo de Proyectos, a la derecha de la columna con
+ * la lista, así que el aire lateral ya lo pone esa rejilla: acá solo queda el
+ * de arriba y abajo. Con el padding horizontal de una pantalla completa, la
+ * ficha quedaba con el doble de margen que la columna de al lado.
+ */
 .project-detail-page {
-  padding: var(--page-py) var(--page-px) var(--page-pb);
+  padding: 0 0 var(--page-pb);
   width: 100%;
   box-sizing: border-box;
 }
+
+/* --- Las dos vistas de tareas -------------------------------------------- */
+
+.tasks-viewbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.tasks-viewbar-title {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--accent-cyan);
+}
+
+.tasks-viewbar-modes {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-card);
+}
+
+.tasks-viewbar-mode {
+  border: none;
+  background: transparent;
+  padding: 0.28rem 0.7rem;
+  font-family: var(--font-body);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.tasks-viewbar-mode + .tasks-viewbar-mode { border-left: 1px solid var(--border-color); }
+.tasks-viewbar-mode:hover { background: var(--surface-1); color: var(--text-sub); }
+
+/* El elegido va con el tinte del primario y el texto en `--on-tint-strong`,
+   el token hecho para leerse sobre ese tinte: en blanco sobre el primario
+   sólido no se puede, porque en el tema oscuro el primario se aclara
+   (#9EBA4B) y el blanco encima no llega ni a 2:1. */
+.tasks-viewbar-mode.is-on {
+  background: rgba(111, 129, 37, 0.14);
+  color: var(--on-tint-strong);
+}
+
+/* --- La tabla de tareas --------------------------------------------------- */
+
+.tasks-table-panel { padding: 0; overflow-x: auto; margin-bottom: 1.5rem; }
+
+/*
+ * `table-layout: fixed` es lo que hace que los anchos los manden los `<th>` y
+ * no el contenido: sin esto el título de una tarea larga se come la tabla y
+ * las columnas bailan al filtrar por entregable.
+ */
+.tasks-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.82rem;
+}
+
+.tt-col-task { width: 52%; }
+.tt-col-status { width: 18%; }
+.tt-col-deliverable { width: 24%; }
+.tt-col-actions { width: 6%; }
+
+.tt-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.tasks-table th {
+  text-align: left;
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-card-solid);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.tasks-table th + th { border-left: 1px solid var(--border-color); }
+
+.tasks-table td {
+  padding: 0;
+  height: 2.3rem;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+}
+
+/*
+ * El color del texto lo pone la FILA y no la celda: la celda de estado se
+ * pinta con `.task-status-*`, que es una clase de 0,1,0, y `.tasks-table td`
+ * es 0,1,1 — puesto en la celda le ganaría a la paleta y el estado quedaría
+ * con texto oscuro sobre su relleno oscuro.
+ */
+.tt-row { color: var(--text-sub); transition: background 0.12s ease; }
+.tt-row td { padding: 0 0.6rem; }
+.tt-row td + td { border-left: 1px solid var(--border-color); }
+.tt-row:hover { background: var(--surface-1); }
+
+/* --- Cabecera de grupo (el entregable) ----------------------------------- */
+
+.tt-group-row td { padding: 0; background: var(--surface-1); }
+.tt-group + .tt-group .tt-group-row td { border-top: 1px solid var(--border-color); }
+
+.tt-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.6rem;
+  border: none;
+  background: transparent;
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tt-group-head:hover { background: var(--surface-2); }
+
+.tt-group-caret {
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  transition: transform 0.15s ease;
+}
+
+.tt-group-head.is-collapsed .tt-group-caret { transform: rotate(-90deg); }
+
+.tt-group-name {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 45%;
+}
+
+.tt-group-count { font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; }
+
+.tt-group-bar {
+  flex: 1;
+  min-width: 2.5rem;
+  max-width: 8rem;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.tt-group-bar-fill { display: block; height: 100%; border-radius: 9999px; }
+
+.tt-group-percent {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* La franja del entregable al borde de la fila: es lo que hace que un grupo se
+   lea como un bloque y no como filas sueltas. */
+.tt-cell-task { position: relative; }
+
+.tt-rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--border-strong);
+}
+
+.tt-row td.tt-cell-task { padding-left: 1rem; }
+
+.tt-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.tt-check input { flex: 0 0 auto; cursor: pointer; }
+
+.tt-task-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-main);
+}
+
+.tt-task-title.is-done { text-decoration: line-through; opacity: 0.6; }
+
+/*
+ * La celda de estado va rellena de color con el nombre escrito encima: es la
+ * columna que se barre de un vistazo. Los tres rellenos son los MISMOS tokens
+ * de la paleta de estados del módulo (`--status-fill-*`) y no una segunda
+ * paleta para la misma idea: el gris claro de "todavía no empezó", el ámbar de
+ * "en marcha" y el verde de "terminado" ya están validados ahí.
+ */
+.tt-row td.tt-cell-status { padding: 0; text-align: center; }
+
+.task-status-pendiente { background: var(--status-fill-creado); color: #2B3026; }
+.task-status-en_progreso { background: var(--status-fill-iniciado); color: #3A2A05; }
+.task-status-completado { background: var(--status-fill-entregado); color: #FFFFFF; }
+
+.tt-status-select {
+  display: block;
+  width: 100%;
+  height: 2.3rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-body);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-align: center;
+  text-align-last: center;
+  cursor: pointer;
+  appearance: none;
+}
+
+.tt-status-select:hover:not(:disabled) { filter: brightness(1.06); }
+.tt-status-select:disabled { cursor: not-allowed; }
+/* El foco tiene que verse sobre los tres rellenos: un contorno del color del
+   panel desaparecería sobre el verde. */
+.tt-status-select:focus-visible { outline: 2px solid var(--text-main); outline-offset: -3px; }
+
+/* El desplegable se abre con los colores del sistema y no con los de la celda:
+   en una lista de opciones, tres rellenos se leen peor que tres líneas. */
+.tt-status-select option {
+  background: var(--bg-card-solid);
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+.tt-cell-actions { text-align: center; }
+.tt-muted { color: var(--text-muted); }
+
+.tt-delete {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  padding: 0.1rem 0.35rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+/* El ✕ aparece al pasar por encima de la fila: con cuarenta tareas, cuarenta
+   cruces a la vista son cuarenta invitaciones a borrar algo por error. Se
+   queda visible al enfocarlo con el teclado. */
+.tt-row:hover .tt-delete,
+.tt-delete:focus-visible { opacity: 1; }
+.tt-delete:hover { color: var(--accent-rose); border-color: var(--border-color); }
+
+.tt-empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/*
+ * En el celular la tabla no se achica: se vuelve tarjetas, igual que Cobranzas
+ * y el tablero de Proyectos. Cuatro columnas en 380 px solo se leen
+ * arrastrándolas de lado.
+ */
+@media (max-width: 760px) {
+  .tasks-table-panel { overflow-x: visible; padding: 0.6rem; }
+  .tasks-table { min-width: 0; table-layout: auto; }
+  .tasks-table thead { display: none; }
+  .tasks-table, .tasks-table tbody, .tasks-table tr, .tasks-table td { display: block; width: 100%; }
+
+  .tt-row {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 0.6rem;
+  }
+
+  .tt-row td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    height: auto;
+    padding: 0.3rem 0;
+    border: none;
+  }
+
+  .tt-row td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+
+  .tt-row td.tt-cell-task { display: block; padding-left: 0; }
+  .tt-row td.tt-cell-task::before { content: none; }
+  .tt-task-title { white-space: normal; }
+  .tt-rail { display: none; }
+
+  /* En una tarjeta, una banda de color de borde a borde tapa al resto: el
+     estado vuelve a ser un control normal. */
+  .tt-row td.tt-cell-status { background: none; color: inherit; padding: 0.3rem 0; }
+
+  .tt-status-select {
+    width: auto;
+    height: auto;
+    padding: 0.25rem 0.6rem;
+    border-radius: 9999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+  }
+
+  .tt-delete { opacity: 1; }
+}
+
+/* --- Cabecera ------------------------------------------------------------ */
+
+.pd-back {
+  display: none;
+  color: var(--accent-cyan);
+  font-size: 0.85rem;
+  text-decoration: none;
+  margin-bottom: 1rem;
+}
+
+@media (max-width: 900px) {
+  .pd-back { display: inline-block; }
+}
+
+.pd-head-actions { display: flex; align-items: center; gap: 0.5rem; }
+
+.pd-edit-btn {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-sub);
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.pd-edit-btn:hover { background: var(--surface-2); border-color: var(--border-strong); }
 
 /* ------------------------------------------------------- Tipo de proyecto */
 
