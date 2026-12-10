@@ -25,7 +25,11 @@
             > | {{ [project.academic_level, project.field_of_study].filter(Boolean).join(' — ') }}</template>
           </p>
         </div>
-        <span :class="['status-pill', statusClass(project.status)]" style="font-size: 0.85rem; padding: 0.35rem 0.9rem;">
+        <span
+          :class="['status-pill', statusClass(project.status)]"
+          :title="projectStatusHint(project.status)"
+          style="font-size: 0.85rem; padding: 0.35rem 0.9rem;"
+        >
           <span v-if="isLocked">🔒 </span>{{ project.status }}
         </span>
       </div>
@@ -586,6 +590,7 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import { apiFetch } from '../apiClient.js';
 import { hasPermission } from '../auth.js';
 import { PROJECT_TYPE_META, projectTypeOf } from '../projectType.js';
+import { projectStatusClass, projectStatusHint } from '../projectStatus.js';
 import { projectAssignees, projectAssigneesIsFallback } from '../data/projectRoles.js';
 
 const props = defineProps({ id: { type: String, required: true } });
@@ -1272,17 +1277,9 @@ async function moveTaskToStatus(task, newStatus) {
   }
 }
 
-function statusClass(status) {
-  const map = {
-    'Creado': 'status-creado',
-    'Activo': 'status-activo',
-    'Iniciado': 'status-iniciado',
-    'En Desarrollo': 'status-en-desarrollo',
-    'Entregado': 'status-entregado',
-    'Cancelado': 'status-cancelado'
-  };
-  return map[status] || 'status-creado';
-}
+/* El catálogo de estados vive en `projectStatus.js`: lo comparten esta ficha y
+   el tablero de Proyectos, y estaba escrito en las dos. */
+const statusClass = projectStatusClass;
 
 function progressColor(percentage) {
   if (percentage >= 100) return '#2F7D5A';
@@ -1596,16 +1593,13 @@ onMounted(() => {
   }
 }
 
-.status-pill {
-  display: inline-block;
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.status-creado { background: rgba(191, 194, 199, 0.18); color: var(--text-muted); border: 1px solid rgba(191, 194, 199, 0.4); }
-.status-activo { background: rgba(46, 125, 70, 0.15); color: #5FBE79; border: 1px solid rgba(46, 125, 70, 0.35); }
+/*
+ * La píldora de estado y sus seis colores ya NO viven acá: se mudaron a
+ * `src/style.css`, donde los comparten esta ficha y el tablero de Proyectos.
+ * Estaban copiados enteros en las dos vistas —y encima partidos a la mitad,
+ * con dos colores acá arriba y los otros cuatro doscientas líneas más abajo—,
+ * así que corregir uno dejaba la otra pantalla diciendo otra cosa.
+ */
 
 /* Aviso de proyecto en espera del visto bueno de Finanzas. */
 .locked-banner {
@@ -1649,10 +1643,6 @@ onMounted(() => {
 }
 
 .locked-upload-btn:hover { background: var(--accent-amber); color: #fff; }
-.status-iniciado { background: rgba(201, 146, 46, 0.15); color: var(--accent-amber); border: 1px solid rgba(201, 146, 46, 0.35); }
-.status-en-desarrollo { background: rgba(111, 129, 37, 0.15); color: var(--on-tint-strong); border: 1px solid rgba(111, 129, 37, 0.35); }
-.status-entregado { background: rgba(191, 194, 199, 0.15); color: var(--accent-silver); border: 1px solid rgba(191, 194, 199, 0.35); }
-.status-cancelado { background: rgba(200, 85, 50, 0.15); color: var(--accent-rose); border: 1px solid rgba(200, 85, 50, 0.35); }
 
 .tab-bar {
   display: flex;

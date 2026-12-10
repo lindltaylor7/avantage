@@ -149,140 +149,281 @@
       </div>
     </section>
 
+    <!--
+      Agrupar por. Va pegado al tablero y no en la barra de filtros de arriba
+      porque no filtra nada: los tres criterios son la misma lista repartida de
+      tres maneras, y ninguno esconde un proyecto.
+    -->
+    <div v-if="visibleProjects.length > 0" class="pv-groupbar">
+      <span class="pv-groupbar-label">Agrupar por</span>
+      <div class="pv-groupbar-modes" role="group" aria-label="Agrupar los proyectos por">
+        <button
+          v-for="mode in GROUP_MODES"
+          :key="mode.key"
+          type="button"
+          class="pv-groupbar-mode"
+          :class="{ 'is-on': groupMode === mode.key }"
+          :aria-pressed="groupMode === mode.key"
+          @click="setGroupMode(mode.key)"
+        >{{ mode.label }}</button>
+      </div>
+    </div>
+
     <div class="glass-panel pv-panel">
-      <!-- La tabla se convierte en tarjetas apiladas por debajo de 1000 px (ver
-           los estilos): cada celda lleva su rótulo en `data-label`, así que en
-           el celular se lee "Cliente: …" en vez de una columna sin cabecera. -->
+      <!--
+        El tablero es UNA sola tabla con un `<tbody>` por grupo, y no una tabla
+        por grupo: así las columnas quedan alineadas entre grupos sin tener que
+        fijarles un ancho a mano, que es lo que hace que seis tablas apiladas se
+        vean como seis tablas y no como un tablero.
+
+        Y una sola cabecera pegajosa arriba en vez de repetirla en cada grupo
+        (como hace Monday): acá todos los grupos tienen las mismas columnas, así
+        que repetirla seis veces es ruido — y la que está arriba se queda a la
+        vista al desplazar, que es para lo que servía la repetición.
+
+        Por debajo de 1000 px la tabla se convierte en tarjetas apiladas (ver los
+        estilos): cada celda lleva su rótulo en `data-label`, así que en el
+        celular se lee "Cliente: …" en vez de una columna sin cabecera.
+      -->
       <table v-if="visibleProjects.length > 0" class="projects-table">
         <thead>
           <tr>
-            <th>Proyecto</th>
-            <th>Cliente</th>
-            <th>Nivel / Carrera</th>
-            <th>Equipo</th>
-            <th>Estado</th>
-            <th>Avance</th>
-            <th>Fecha límite</th>
-            <th><span class="pv-sr-only">Acciones</span></th>
+            <th class="pv-col-topic">Proyecto</th>
+            <th class="pv-col-type">Tipo</th>
+            <th class="pv-col-client">Cliente</th>
+            <th class="pv-col-study">Nivel / Carrera</th>
+            <th class="pv-col-team">Equipo</th>
+            <th class="pv-col-status">Estado</th>
+            <th class="pv-col-progress">Avance</th>
+            <th class="pv-col-deadline">Fecha límite</th>
+            <th class="pv-col-actions"><span class="pv-sr-only">Acciones</span></th>
           </tr>
         </thead>
-        <tbody>
-          <tr v-for="project in visibleProjects" :key="project.id" :class="{ 'is-locked': project.is_locked }">
-            <td class="topic-cell" data-label="Proyecto">
-              <router-link :to="`/admin/projects/${project.id}`" class="pv-topic-link">
-                {{ project.topic }}
-              </router-link>
-              <div class="pv-created">
-                <!-- El tipo va pegado al tema porque es lo primero que decide
-                     cómo se lee la fila. Cada tipo tiene su tinte para poder
-                     barrer una lista larga, pero la palabra va SIEMPRE escrita:
-                     el oliva y el azul son el mismo color con deuteranopía. -->
+
+        <tbody v-for="group in groupedProjects" :key="group.key" class="pv-group" :class="group.railClass">
+          <!-- Cabecera del grupo: la franja de color, el nombre y el tamaño.
+               El conteo va SIEMPRE, también plegado: un grupo cerrado que no
+               dice cuántos tiene adentro esconde filas en silencio. -->
+          <tr class="pv-group-row">
+            <td :colspan="9">
+              <button
+                type="button"
+                class="pv-group-head"
+                :class="{ 'is-collapsed': isCollapsed(group) }"
+                :aria-expanded="!isCollapsed(group)"
+                @click="toggleGroup(group)"
+              >
+                <span class="pv-group-caret" aria-hidden="true">▾</span>
+                <span v-if="group.pillClass" :class="group.pillClass" :title="group.hint">{{ group.pillText }}</span>
+                <span v-else class="pv-group-name" :title="group.hint">{{ group.label }}</span>
+                <span class="pv-group-count">
+                  {{ group.summary.total }} {{ group.summary.total === 1 ? 'proyecto' : 'proyectos' }}
+                </span>
+                <!-- Lo vencido se dice en la cabecera y no solo dentro de la
+                     fila: los grupos se pueden plegar, así que un aviso que
+                     solo existe adentro solo lo encuentra quien ya fue a
+                     buscarlo (misma razón que la insignia del cierre en
+                     Finanzas). -->
+                <span v-if="group.summary.vencidos > 0" class="pv-group-overdue">
+                  ⚠️ {{ group.summary.vencidos }} con el plazo vencido
+                </span>
+              </button>
+            </td>
+          </tr>
+
+          <template v-if="!isCollapsed(group)">
+            <tr
+              v-for="project in group.items"
+              :key="project.id"
+              class="pv-row"
+              :class="{ 'is-locked': project.is_locked }"
+            >
+              <!-- Una línea por celda: el tema, el cliente y la carrera se
+                   recortan con puntos suspensivos y lo entero queda en el
+                   `title`. Es lo que hace que entren el doble de proyectos en
+                   la pantalla, que es de lo que se trata un tablero. -->
+              <td class="pv-cell-topic" data-label="Proyecto">
+                <span class="pv-rail" aria-hidden="true"></span>
+                <router-link
+                  :to="`/admin/projects/${project.id}`"
+                  class="pv-topic-link"
+                  :title="`${project.topic} · creado el ${formatDate(project.created_at)}`"
+                >{{ project.topic }}</router-link>
+                <span
+                  v-if="project.is_locked"
+                  class="pv-lock"
+                  :title="lockedTitle(project)"
+                >🔒</span>
+              </td>
+
+              <!-- El tipo tiene columna propia y no un icono pegado al tema:
+                   cada tipo lleva su tinte para poder barrer una lista larga,
+                   pero la PALABRA va siempre escrita — el oliva y el azul son
+                   el mismo color con deuteranopía, y un emoji solo obliga a
+                   pasar el mouse para saber cuál es cuál. -->
+              <td class="pv-cell-type" data-label="Tipo">
                 <span
                   class="pv-type-pill"
                   :class="`is-${typeMeta(project).tone}`"
                   :title="typeMeta(project).hint"
                 >{{ typeMeta(project).icon }} {{ typeMeta(project).short }}</span>
-                Creado el {{ formatDate(project.created_at) }}
-              </div>
-              <!-- Bloqueado hasta que Finanzas verifique el primer pago -->
-              <div v-if="project.is_locked" class="locked-note" :title="lockedTitle(project)">
-                🔒 Esperando la verificación del primer pago
-              </div>
-            </td>
+              </td>
 
-            <td data-label="Cliente">
-              <div class="pv-client-name">{{ project.client_name || project.client_email || '—' }}</div>
-              <div v-if="project.client_name && project.client_email" class="pv-sub">✉️ {{ project.client_email }}</div>
-              <div v-if="project.client_phone" class="pv-sub">📱 {{ project.client_phone }}</div>
-            </td>
-
-            <!-- Un proyecto empresarial no tiene nivel ni carrera, y la celda lo
-                 dice con todas las letras: el vacío en una columna se lee como
-                 un error de carga, no como "acá no corresponde". -->
-            <td data-label="Nivel / Carrera">
-              <template v-if="project.academic_level || project.field_of_study">
-                <div>{{ project.academic_level || '—' }}</div>
-                <div class="pv-sub">{{ project.field_of_study || '—' }}</div>
-              </template>
-              <span
-                v-else
-                class="pv-na"
-                :title="requiresAcademicFields(projectTypeOf(project))
-                  ? 'Este proyecto académico no tiene nivel ni carrera registrados.'
-                  : 'Un proyecto empresarial no tiene nivel académico ni carrera.'"
-              >No aplica</span>
-            </td>
-
-            <!-- Equipo: el líder primero y con anillo, los colaboradores
-                 después. Sin esto había que entrar a cada proyecto para saber
-                 de quién era. -->
-            <td data-label="Equipo">
-              <div v-if="teamOf(project).length > 0" class="pv-avatars">
-                <span
-                  v-for="member in teamOf(project).slice(0, 4)"
-                  :key="member.id"
-                  class="pv-avatar"
-                  :class="{ 'is-leader': member.isLeader }"
-                  :style="{ background: avatarColor(member.name) }"
-                  :title="member.isLeader ? `${member.name} · líder del proyecto` : member.name"
-                >
-                  <!-- Hoy los usuarios no tienen foto; cuando la tengan, basta
-                       con que venga `avatar_url` y esta imagen la usa. -->
-                  <img v-if="member.avatar_url" :src="member.avatar_url" :alt="member.name" />
-                  <template v-else>{{ initials(member.name) }}</template>
-                  <span v-if="member.isLeader" class="pv-avatar-crown" aria-hidden="true">★</span>
+              <!-- El correo y el celular dejaron de ocupar dos renglones
+                   propios: viven en el `title` y en la ficha del proyecto, y
+                   el buscador los sigue mirando. En una tabla densa el nombre
+                   es lo único que identifica al cliente de un vistazo. -->
+              <td class="pv-cell-client" data-label="Cliente">
+                <span :title="clientTitle(project)">
+                  {{ project.client_name || project.client_email || '—' }}
                 </span>
+              </td>
+
+              <!-- Un proyecto empresarial no tiene nivel ni carrera, y la celda
+                   lo dice con todas las letras: el vacío en una columna se lee
+                   como un error de carga, no como "acá no corresponde". -->
+              <td class="pv-cell-study" data-label="Nivel / Carrera">
                 <span
-                  v-if="teamOf(project).length > 4"
-                  class="pv-avatar is-more"
-                  :title="teamOf(project).slice(4).map((m) => m.name).join(', ')"
-                >+{{ teamOf(project).length - 4 }}</span>
-              </div>
-              <span v-else class="pv-unassigned" title="Este proyecto no tiene líder ni colaboradores">
-                <span class="pv-avatar is-empty">?</span> Sin asignar
-              </span>
-            </td>
+                  v-if="project.academic_level || project.field_of_study"
+                  :title="[project.academic_level, project.field_of_study].filter(Boolean).join(' · ')"
+                >{{ [project.academic_level, project.field_of_study].filter(Boolean).join(' · ') }}</span>
+                <span
+                  v-else
+                  class="pv-na"
+                  :title="requiresAcademicFields(projectTypeOf(project))
+                    ? 'Este proyecto académico no tiene nivel ni carrera registrados.'
+                    : 'Un proyecto empresarial no tiene nivel académico ni carrera.'"
+                >No aplica</span>
+              </td>
 
-            <td data-label="Estado">
-              <select
-                v-if="!project.is_locked"
-                :value="project.status"
-                class="form-select status-select"
-                @change="updateStatus(project, $event.target.value)"
+              <!-- Equipo: el líder primero y con anillo, los colaboradores
+                   después. Sin esto había que entrar a cada proyecto para saber
+                   de quién era. -->
+              <td class="pv-cell-team" data-label="Equipo">
+                <div v-if="teamOf(project).length > 0" class="pv-avatars">
+                  <span
+                    v-for="member in teamOf(project).slice(0, 4)"
+                    :key="member.id"
+                    class="pv-avatar"
+                    :class="{ 'is-leader': member.isLeader }"
+                    :style="{ background: avatarColor(member.name) }"
+                    :title="member.isLeader ? `${member.name} · líder del proyecto` : member.name"
+                  >
+                    <!-- Hoy los usuarios no tienen foto; cuando la tengan, basta
+                         con que venga `avatar_url` y esta imagen la usa. -->
+                    <img v-if="member.avatar_url" :src="member.avatar_url" :alt="member.name" />
+                    <template v-else>{{ initials(member.name) }}</template>
+                    <span v-if="member.isLeader" class="pv-avatar-crown" aria-hidden="true">★</span>
+                  </span>
+                  <span
+                    v-if="teamOf(project).length > 4"
+                    class="pv-avatar is-more"
+                    :title="teamOf(project).slice(4).map((m) => m.name).join(', ')"
+                  >+{{ teamOf(project).length - 4 }}</span>
+                </div>
+                <span v-else class="pv-unassigned" title="Este proyecto no tiene líder ni colaboradores">
+                  <span class="pv-avatar is-empty">?</span>
+                </span>
+              </td>
+
+              <!-- La celda ENTERA se tiñe del color del estado, como en un
+                   tablero: es la columna que se barre de un vistazo y una
+                   píldora chica dentro de una celda blanca obliga a leerla fila
+                   por fila. El nombre del estado va siempre escrito adentro.
+                   Sigue siendo un `<select>` —el estado se cambia desde acá— y
+                   el bloqueado no, porque Finanzas todavía no verificó el pago. -->
+              <td
+                class="pv-cell-status"
+                :class="statusClass(project.status)"
+                data-label="Estado"
               >
-                <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
-              </select>
-              <span v-else class="status-pill status-creado" :title="lockedTitle(project)">
-                🔒 {{ project.status }}
-              </span>
-            </td>
+                <select
+                  v-if="!project.is_locked"
+                  :value="project.status"
+                  class="pv-status-select"
+                  :title="projectStatusHint(project.status)"
+                  @change="updateStatus(project, $event.target.value)"
+                >
+                  <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+                </select>
+                <span v-else class="pv-status-locked" :title="lockedTitle(project)">
+                  🔒 {{ project.status }}
+                </span>
+              </td>
 
-            <td class="pv-progress-cell" data-label="Avance">
-              <div class="metric-bar-bg pv-bar">
-                <div
-                  class="metric-bar-fill"
-                  :style="{ width: (project.progress_percentage || 0) + '%', background: progressColor(project.progress_percentage) }"
-                ></div>
-              </div>
-              <span class="pv-sub">
-                {{ project.progress_percentage || 0 }}% · {{ project.completed_tasks || 0 }}/{{ project.total_tasks || 0 }} tareas
-              </span>
-            </td>
+              <td class="pv-cell-progress" data-label="Avance">
+                <!-- La barra y el número van dentro de un envoltorio y no
+                     sueltos en la celda: un `display: flex` sobre el `<td>` lo
+                     saca del layout de tabla y se lleva por delante los anchos
+                     de columna. -->
+                <div class="pv-progress">
+                  <span
+                    class="pv-bar"
+                    :title="`${project.completed_tasks || 0} de ${project.total_tasks || 0} tareas completadas`"
+                  >
+                    <span
+                      class="pv-bar-fill"
+                      :style="{ width: (project.progress_percentage || 0) + '%', background: progressColor(project.progress_percentage) }"
+                    ></span>
+                  </span>
+                  <span class="pv-bar-value">{{ project.progress_percentage || 0 }}%</span>
+                </div>
+              </td>
 
-            <td class="pv-deadline" :class="{ 'is-overdue': isOverdue(project) }" data-label="Fecha límite">
-              <template v-if="project.deadline">
-                {{ formatDate(project.deadline) }}
-                <span v-if="isOverdue(project)" title="El plazo ya pasó">⚠️ vencido</span>
-              </template>
-              <span v-else class="pv-sub">Sin fecha</span>
-            </td>
+              <td class="pv-cell-deadline" data-label="Fecha límite">
+                <span
+                  v-if="project.deadline"
+                  class="pv-date"
+                  :class="{ 'is-overdue': isOverdue(project) }"
+                  :title="isOverdue(project) ? 'El plazo ya pasó' : 'Fecha límite del proyecto'"
+                >
+                  <template v-if="isOverdue(project)">⚠️ </template>{{ formatDate(project.deadline) }}
+                </span>
+                <span v-else class="pv-na" title="Este proyecto no tiene fecha límite">Sin fecha</span>
+              </td>
 
-            <td class="pv-actions" data-label="">
-              <button class="btn-secondary row-edit-btn" title="Editar o eliminar el proyecto" @click="openEditModal(project)">
-                ✏️ <span class="pv-action-label">Editar</span>
-              </button>
-            </td>
-          </tr>
+              <td class="pv-cell-actions" data-label="">
+                <button class="pv-row-edit" title="Editar o eliminar el proyecto" @click="openEditModal(project)">✏️</button>
+              </td>
+            </tr>
+
+            <!-- Totales del grupo. Son las tres cifras que no se pueden leer
+                 mirando las filas: cuánta gente distinta trabaja ahí, cuánto
+                 avanza en promedio y cuántos plazos ya se pasaron. -->
+            <tr class="pv-sum-row">
+              <td class="pv-cell-topic">
+                <span class="pv-rail" aria-hidden="true"></span>
+                <span class="pv-sum-label">
+                  Σ {{ group.summary.total }}<template v-if="!group.single"> en {{ group.label }}</template>
+                </span>
+              </td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td class="pv-cell-team">
+                <span class="pv-sum-value" :title="'Personas distintas que trabajan estos proyectos'">
+                  {{ group.summary.personas }} {{ group.summary.personas === 1 ? 'persona' : 'personas' }}
+                </span>
+              </td>
+              <td></td>
+              <td class="pv-cell-progress">
+                <div class="pv-progress">
+                  <span class="pv-bar" title="Avance medio del grupo, un proyecto un voto">
+                    <span class="pv-bar-fill" :style="{ width: group.summary.avance + '%', background: progressColor(group.summary.avance) }"></span>
+                  </span>
+                  <span class="pv-bar-value">{{ group.summary.avance }}%</span>
+                </div>
+              </td>
+              <td class="pv-cell-deadline">
+                <span v-if="group.summary.vencidos > 0" class="pv-sum-value is-overdue">
+                  {{ group.summary.vencidos }} vencidos
+                </span>
+                <span v-else-if="group.summary.sinFecha === group.summary.total" class="pv-sum-value">Sin fechas</span>
+                <span v-else class="pv-sum-value">Al día</span>
+              </td>
+              <td></td>
+            </tr>
+          </template>
         </tbody>
       </table>
 
@@ -512,9 +653,18 @@ import {
   projectTypeOf,
   requiresAcademicFields
 } from '../projectType.js';
+import {
+  PROJECT_STATUSES,
+  projectStatusClass,
+  projectStatusHint,
+  projectStatusKey,
+  projectStatusOrder
+} from '../projectStatus.js';
 import AppLoader from '../components/AppLoader.vue';
 
-const STATUSES = ['Creado', 'Activo', 'Iniciado', 'En Desarrollo', 'Entregado', 'Cancelado'];
+// El catálogo vive en `projectStatus.js`: lo comparten esta pantalla y la ficha
+// del proyecto, y estaba escrito en las dos.
+const STATUSES = PROJECT_STATUSES;
 
 const ACADEMIC_LEVELS = ['Pregrado (Bachiller/Título)', 'Posgrado (Maestría)', 'Posgrado (Doctorado)'];
 
@@ -554,6 +704,223 @@ function clearFilters() {
   statusFilter.value = 'all';
   typeFilter.value = 'all';
 }
+
+// --------------------------------------------------------------- AGRUPACIÓN
+
+/*
+ * La tabla se lee agrupada, como un tablero: cada grupo lleva su franja de
+ * color, su nombre, cuántos proyectos tiene y una fila de totales al pie.
+ *
+ * Una lista plana de proyectos no contesta la pregunta con la que se entra a
+ * esta pantalla —"¿qué está trabado y qué está por entregarse?"—: obliga a
+ * recorrer la columna Estado fila por fila. Agrupada, el tamaño de cada grupo
+ * ES la respuesta, y el pie dice de cada uno cuánto avanza y cuántos están
+ * vencidos sin tener que sumar a mano.
+ *
+ * Los tres criterios son los tres repartos con los que se mira un proyecto: en
+ * qué va (estado), de qué negocio es (tipo) y quién lo lleva (líder). "Sin
+ * agrupar" queda porque para buscar uno concreto una lista corrida es mejor
+ * que seis grupos.
+ */
+const GROUP_MODES = [
+  { key: 'status', label: 'Estado' },
+  { key: 'type', label: 'Tipo' },
+  { key: 'leader', label: 'Líder' },
+  { key: 'none', label: 'Sin agrupar' }
+];
+
+const GROUP_STORAGE_KEY = 'proyectos.agruparPor';
+const COLLAPSED_STORAGE_KEY = 'proyectos.gruposPlegados';
+
+/*
+ * El criterio elegido y los grupos plegados se recuerdan entre visitas, igual
+ * que la vista de Entregables y la del Setter Funnel: son dos maneras de mirar
+ * lo mismo, no un recorte que esconda filas. Plegar un grupo tampoco esconde
+ * nada en silencio — su cabecera sigue a la vista con el conteo adentro, que
+ * es justo lo que le falta al interruptor de "no concretados" de Finanzas y
+ * por lo que aquel NO se recuerda.
+ *
+ * Entre `try` porque en una ventana privada el acceso lanza.
+ */
+function readStored(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : raw;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* Ventana privada: la preferencia se pierde al salir y no pasa nada más. */
+  }
+}
+
+/* Un criterio guardado que ya no existe (o basura) vuelve al de fábrica en vez
+   de dejar el tablero sin agrupar sin que nadie lo haya pedido. */
+const storedMode = readStored(GROUP_STORAGE_KEY, 'status');
+const groupMode = ref(GROUP_MODES.some((m) => m.key === storedMode) ? storedMode : 'status');
+
+/*
+ * Lo plegado se guarda como JSON y no como una cadena con separador: las claves
+ * de grupo llevan adentro el nombre del líder o del estado, y cualquier
+ * carácter que se elija como separador puede aparecer en uno de ellos. Un JSON
+ * roto o de otra forma se descarta entero —se vuelve a "nada plegado", que es
+ * el estado seguro— en vez de dejar medio tablero plegado por claves basura.
+ */
+function readCollapsed() {
+  try {
+    const parsed = JSON.parse(readStored(COLLAPSED_STORAGE_KEY, '[]'));
+    return new Set(Array.isArray(parsed) ? parsed.filter((k) => typeof k === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const collapsedGroups = ref(readCollapsed());
+
+function setGroupMode(key) {
+  groupMode.value = key;
+  writeStored(GROUP_STORAGE_KEY, key);
+}
+
+function isCollapsed(group) {
+  return collapsedGroups.value.has(`${groupMode.value}:${group.key}`);
+}
+
+function toggleGroup(group) {
+  // Se reemplaza el Set en vez de mutarlo: Vue no reacciona a `.add()` sobre
+  // un Set dentro de un ref.
+  const next = new Set(collapsedGroups.value);
+  const id = `${groupMode.value}:${group.key}`;
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  collapsedGroups.value = next;
+  writeStored(COLLAPSED_STORAGE_KEY, JSON.stringify([...next]));
+}
+
+/**
+ * A qué grupo pertenece un proyecto, según el criterio elegido.
+ *
+ * Cada grupo trae ya armada su **píldora** (la clase y el texto) en vez de que
+ * la cabecera resuelva con tres `v-if` cuál de los tres vocabularios usar: el
+ * estado y el tipo tienen su propia píldora en el panel y se tienen que ver
+ * igual acá que en la fila, y el líder no tiene ninguna — ahí el nombre va
+ * suelto, que es lo correcto: una píldora de color alrededor del nombre de una
+ * persona inventa una categoría que no existe.
+ */
+function groupOf(project) {
+  if (groupMode.value === 'type') {
+    const meta = typeMeta(project);
+    return {
+      key: projectTypeOf(project),
+      label: meta.label,
+      hint: meta.hint,
+      pillClass: `pv-type-pill is-${meta.tone}`,
+      pillText: `${meta.icon} ${meta.label}`
+    };
+  }
+
+  if (groupMode.value === 'leader') {
+    /*
+     * Sin líder es un grupo con nombre propio y no un hueco: "¿qué proyecto no
+     * tiene a nadie a cargo?" es justamente la pregunta que se viene a hacer
+     * acá, y repartirlo entre los demás o esconderlo la deja sin respuesta.
+     */
+    return project.leader_id
+      ? { key: `u${project.leader_id}`, label: project.leader_name || 'Sin nombre', hint: '' }
+      : {
+          key: 'sin-lider',
+          label: 'Sin líder asignado',
+          hint: 'Nadie está a cargo de estos proyectos.'
+        };
+  }
+
+  const status = project.status;
+  return {
+    key: status,
+    label: status,
+    hint: projectStatusHint(status),
+    pillClass: `status-pill ${statusClass(status)}`,
+    pillText: status,
+    // La franja de color del grupo. Va aparte de la clase de la píldora porque
+    // esa pinta fondo y texto, y puesta sobre el `<tbody>` teñiría el grupo
+    // entero en vez de su borde.
+    railClass: `rail-${projectStatusKey(status)}`
+  };
+}
+
+/**
+ * Qué dice la fila de totales de cada grupo.
+ *
+ * Son las tres cifras que no se pueden leer mirando las filas: cuánta gente
+ * distinta trabaja ahí, cuánto avanza el grupo en promedio y cuántos plazos ya
+ * se pasaron. El promedio es **simple** y no ponderado por tareas: un proyecto
+ * es un proyecto, y ponderar haría que el que tiene cuarenta tareas tapara a
+ * los otros cinco.
+ */
+function summarise(items) {
+  const personas = new Set();
+  let avance = 0;
+  let vencidos = 0;
+  let sinFecha = 0;
+
+  for (const project of items) {
+    for (const member of teamOf(project)) personas.add(member.id);
+    avance += Number(project.progress_percentage) || 0;
+    if (isOverdue(project)) vencidos += 1;
+    if (!project.deadline) sinFecha += 1;
+  }
+
+  return {
+    total: items.length,
+    personas: personas.size,
+    avance: items.length ? Math.round(avance / items.length) : 0,
+    vencidos,
+    sinFecha
+  };
+}
+
+/**
+ * Los grupos que dibuja el tablero, ya ordenados y con su resumen.
+ *
+ * Se arman sobre `visibleProjects`, no sobre la lista cruda: lo que el buscador
+ * y los filtros dejaron fuera tampoco cuenta en el resumen del grupo — el
+ * número que se ve arriba del grupo y las filas que tiene debajo tienen que ser
+ * lo mismo, que es la misma regla por la que el borrado de una columna del
+ * funnel filtra sobre lo que el tablero DIBUJA.
+ *
+ * El orden de los grupos de estado es el del camino del proyecto
+ * (`projectStatusOrder`) y no el alfabético: "Cancelado" antes que "Creado" no
+ * significa nada. Los demás criterios ordenan por tamaño, que es lo que pone
+ * arriba al que tiene más trabajo, y desempatan por nombre para que dos
+ * lecturas seguidas no cambien el orden.
+ */
+const groupedProjects = computed(() => {
+  const items = visibleProjects.value;
+  if (groupMode.value === 'none') {
+    return [{ key: 'all', label: 'Todos los proyectos', single: true, items, summary: summarise(items) }];
+  }
+
+  const map = new Map();
+  for (const project of items) {
+    const group = groupOf(project);
+    if (!map.has(group.key)) map.set(group.key, { ...group, items: [] });
+    map.get(group.key).items.push(project);
+  }
+
+  const groups = [...map.values()].map((group) => ({ ...group, summary: summarise(group.items) }));
+
+  if (groupMode.value === 'status') {
+    groups.sort((a, b) => projectStatusOrder(a.key) - projectStatusOrder(b.key));
+  } else {
+    groups.sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label, 'es'));
+  }
+  return groups;
+});
 
 // ------------------------------------------------------------ TIPO DE PROYECTO
 
@@ -743,16 +1110,18 @@ async function updateStatus(project, newStatus) {
   }
 }
 
-function statusClass(status) {
-  const map = {
-    'Creado': 'status-creado',
-    'Activo': 'status-activo',
-    'Iniciado': 'status-iniciado',
-    'En Desarrollo': 'status-en-desarrollo',
-    'Entregado': 'status-entregado',
-    'Cancelado': 'status-cancelado'
-  };
-  return map[status] || 'status-creado';
+const statusClass = projectStatusClass;
+
+/*
+ * Todo lo del cliente en una línea de `title`: el correo y el celular dejaron
+ * de tener renglón propio para que la fila entre en una línea, pero no se
+ * pueden perder — son con lo que se le escribe o se le llama. Siguen en la
+ * ficha del proyecto y el buscador los sigue mirando.
+ */
+function clientTitle(project) {
+  return [project.client_name, project.client_email, project.client_phone]
+    .filter(Boolean)
+    .join(' · ') || 'Este proyecto no tiene datos del cliente.';
 }
 
 function lockedTitle(project) {
@@ -1067,69 +1436,392 @@ onMounted(() => {
 .pv-status-chip.is-empty { opacity: 0.55; }
 .pv-chip-count { font-weight: 700; color: var(--text-main); }
 
-.pv-panel { padding: 1.25rem; overflow-x: auto; }
+/* --- Barra de agrupación -------------------------------------------------- */
 
-/* --- Tabla --------------------------------------------------------------- */
+.pv-groupbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.45rem;
+  flex-wrap: wrap;
+}
 
+.pv-groupbar-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.pv-groupbar-modes {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-card);
+}
+
+.pv-groupbar-mode {
+  border: none;
+  background: transparent;
+  padding: 0.28rem 0.7rem;
+  font-family: var(--font-body);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.pv-groupbar-mode + .pv-groupbar-mode { border-left: 1px solid var(--border-color); }
+.pv-groupbar-mode:hover { background: var(--surface-1); color: var(--text-sub); }
+
+/*
+ * El elegido va con el tinte del primario y el texto en `--on-tint-strong`, que
+ * es el token hecho para leerse encima de ese tinte — el mismo recurso que usan
+ * las píldoras de filtro de esta misma pantalla. En blanco sobre el primario
+ * sólido no se puede: en el tema oscuro el primario se aclara (#9EBA4B) y el
+ * texto blanco encima no llega ni a 2:1.
+ */
+.pv-groupbar-mode.is-on {
+  background: rgba(111, 129, 37, 0.14);
+  color: var(--on-tint-strong);
+}
+
+/* --- Tablero -------------------------------------------------------------- */
+
+.pv-panel { padding: 0; overflow-x: auto; }
+
+/*
+ * La tabla densa: filas de UNA línea, con las columnas separadas por una línea
+ * vertical. La separación vertical es lo que convierte una lista en una grilla
+ * —sin ella, dos celdas cortas seguidas se leen como un solo texto— y es lo que
+ * permite bajar el alto de fila sin que la lectura se enrede.
+ *
+ * `table-layout: fixed` es lo que hace que los anchos los mande el `<th>` y no
+ * el contenido: sin esto un tema largo se come la mitad de la tabla y las
+ * columnas bailan al filtrar, que es justo lo que hace que un tablero no se
+ * vea como un tablero.
+ */
 .projects-table {
   width: 100%;
+  /* Por debajo de esto el tablero se desplaza de lado en vez de aplastarse: la
+     píldora del tipo y la del estado tienen un ancho mínimo real, y apretarlas
+     deja texto cortado que no dice nada. Más abajo de 1000 px ya no hay tabla
+     sino tarjetas, así que este mínimo solo manda en el tramo intermedio. */
+  min-width: 1180px;
   border-collapse: collapse;
-  font-size: 0.85rem;
+  table-layout: fixed;
+  font-size: 0.8rem;
 }
+
+/*
+ * Los nueve anchos son porcentajes y suman 100. Mezclarlos con `rem` parece
+ * más preciso y hace lo contrario: con `table-layout: fixed`, si lo fijo más
+ * lo porcentual se pasa del ancho de la tabla, el navegador reparte el
+ * sobrante a su criterio y las columnas terminan donde ninguno de los dos
+ * números decía.
+ */
+.pv-col-topic { width: 21%; }
+.pv-col-type { width: 10%; }
+.pv-col-client { width: 14%; }
+.pv-col-study { width: 15%; }
+.pv-col-team { width: 7%; }
+.pv-col-status { width: 12%; }
+.pv-col-progress { width: 10%; }
+.pv-col-deadline { width: 8%; }
+.pv-col-actions { width: 3%; }
 
 .projects-table th {
   text-align: left;
   color: var(--text-muted);
   font-weight: 600;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding: 0.55rem 0.75rem;
+  padding: 0.45rem 0.6rem;
   border-bottom: 1px solid var(--border-color);
   /* La cabecera se queda a la vista al desplazar una lista larga: sin esto, a
-     partir de la fila diez ya no se sabe qué columna es cuál. */
+     partir de la fila diez ya no se sabe qué columna es cuál. Es UNA sola y no
+     una por grupo, porque todos los grupos tienen las mismas columnas. */
   position: sticky;
   top: 0;
-  background: var(--bg-card);
-  z-index: 1;
+  background: var(--bg-card-solid);
+  z-index: 2;
 }
 
+.projects-table th + th { border-left: 1px solid var(--border-color); }
+
 .projects-table td {
-  padding: 0.8rem 0.75rem;
+  padding: 0;
+  height: 2.3rem;
   border-bottom: 1px solid var(--border-color);
-  color: var(--text-sub);
   vertical-align: middle;
 }
 
-.projects-table tbody tr { transition: background 0.15s ease; }
-.projects-table tbody tr:hover { background: var(--surface-1); }
-.projects-table tbody tr:last-child td { border-bottom: none; }
+/*
+ * El color del texto lo pone la FILA y no la celda, y no es un detalle de
+ * estilo: la celda de estado se pinta con `.status-*`, que es una clase de
+ * 0,1,0, y `.projects-table td` es 0,1,1 — puesto en la celda le ganaba a la
+ * paleta y el estado quedaba con texto gris oscuro sobre su relleno oscuro,
+ * ilegible justo en la columna que esto vino a hacer legible. Heredado desde
+ * la fila, cualquier color que la celda declare por su cuenta manda.
+ */
+.pv-row { color: var(--text-sub); }
+.pv-row td { padding: 0 0.6rem; }
+.pv-row td + td { border-left: 1px solid var(--border-color); }
+.pv-row { transition: background 0.12s ease; }
+.pv-row:hover { background: var(--surface-1); }
 
-/* Una franja al borde dice de un vistazo cuáles están esperando el pago. */
-.projects-table tbody tr.is-locked td:first-child { box-shadow: inset 3px 0 0 var(--accent-amber); }
+/* Una línea por celda. Lo entero vive en el `title`. */
+.pv-cell-topic,
+.pv-cell-client,
+.pv-cell-study,
+.pv-cell-type {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-.topic-cell { max-width: 320px; }
+/* --- Cabecera de grupo ---------------------------------------------------- */
+
+/*
+ * La franja de color del grupo y su cabecera. El bloque entero es un `<button>`
+ * para que plegar funcione con el teclado y no solo con el mouse.
+ */
+.pv-group-row td {
+  padding: 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--surface-1);
+}
+
+.pv-group + .pv-group .pv-group-row td { border-top: 1px solid var(--border-color); }
+
+.pv-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: none;
+  background: transparent;
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pv-group-head:hover { background: var(--surface-2); }
+
+.pv-group-caret {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  transition: transform 0.15s ease;
+}
+
+.pv-group-head.is-collapsed .pv-group-caret { transform: rotate(-90deg); }
+
+.pv-group-name {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.pv-group-count {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.pv-group-overdue {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent-rose);
+}
+
+/*
+ * La franja de color al borde izquierdo de cada fila del grupo. Es lo que hace
+ * que un grupo se lea como un bloque y no como filas sueltas, y por eso va
+ * también en la fila de totales: sin ella, el pie parece de la tabla y no del
+ * grupo.
+ *
+ * Es un elemento y no un `border-left` de la celda porque la celda ya usa su
+ * borde para la grilla vertical, y porque así la franja llega de arriba a abajo
+ * de la fila sin que el `padding` le deje muescas.
+ */
+.pv-cell-topic { position: relative; }
+
+.pv-rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--border-strong);
+}
+
+/*
+ * El color de la franja sale del estado del grupo cuando se agrupa por estado;
+ * agrupado por tipo o por líder queda neutra, porque ahí el color no
+ * significaría nada.
+ *
+ * Lo decide una clase que pone el `<tbody>` y NO un `:has()` sobre la píldora:
+ * con `:has()`, un grupo por líder se teñía del estado de cualquiera de sus
+ * filas —todas las filas llevan una clase `status-*` en su celda de estado— y
+ * el color habría dicho algo que el grupo no dice. El hex sale del token de
+ * `style.css`, que es donde vive la paleta.
+ */
+.pv-group.rail-creado .pv-rail { background: var(--status-fill-creado); }
+.pv-group.rail-activo .pv-rail { background: var(--status-fill-activo); }
+.pv-group.rail-iniciado .pv-rail { background: var(--status-fill-iniciado); }
+.pv-group.rail-en-desarrollo .pv-rail { background: var(--status-fill-en-desarrollo); }
+.pv-group.rail-entregado .pv-rail { background: var(--status-fill-entregado); }
+.pv-group.rail-cancelado .pv-rail { background: var(--status-fill-cancelado); }
+
+/* --- Celdas --------------------------------------------------------------- */
+
+/* Gana con especificidad y no con `!important`: `.pv-row td` ya trae su propio
+   padding, y un `!important` acá obligaría a otro en cada ajuste posterior. */
+.pv-row td.pv-cell-topic,
+.pv-sum-row td.pv-cell-topic { padding-left: 1rem; }
 
 .pv-topic-link {
   color: var(--text-main);
   text-decoration: none;
   font-weight: 600;
-  line-height: 1.35;
 }
 
 .pv-topic-link:hover { color: var(--accent-cyan); text-decoration: underline; }
 
-.pv-created {
+.pv-lock { margin-left: 0.3rem; cursor: help; }
+
+/*
+ * Esperando el visto bueno de Finanzas. La fila se tiñe de ámbar y el tema se
+ * apaga, que es lo que distingue "no se puede gestionar" de "no se ha hecho
+ * nada" — y el 🔒 va igual al lado del tema, porque el tinte solo no dice qué
+ * está esperando y con cualquier daltonismo es apenas un gris.
+ */
+.pv-row.is-locked { background: rgba(222, 117, 75, 0.07); }
+.pv-row.is-locked .pv-topic-link { color: var(--text-sub); }
+
+.pv-na { color: var(--text-muted); font-style: italic; }
+
+/*
+ * La celda de estado va rellena de color con el nombre escrito encima: es la
+ * columna que se barre de un vistazo, y una píldora chica dentro de una celda
+ * blanca obliga a leer fila por fila. El `<select>` se queda transparente para
+ * que el color lo ponga la celda y el estado se siga pudiendo cambiar desde
+ * acá, que es lo que hacía antes.
+ */
+.pv-row td.pv-cell-status { padding: 0; text-align: center; }
+
+.pv-status-select,
+.pv-status-locked {
+  display: block;
+  width: 100%;
+  height: 2.3rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-body);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-align: center;
+  text-align-last: center;
+  letter-spacing: 0.01em;
+}
+
+.pv-status-select { cursor: pointer; appearance: none; }
+.pv-status-select:hover { filter: brightness(1.06); }
+/* El foco tiene que verse sobre cualquiera de los seis rellenos: un contorno
+   del color del panel desaparecería sobre el oliva o sobre el rojo. */
+.pv-status-select:focus-visible { outline: 2px solid var(--text-main); outline-offset: -3px; }
+
+.pv-status-locked { display: flex; align-items: center; justify-content: center; cursor: help; }
+
+/* El desplegable se abre con los colores del sistema, no con los de la celda:
+   en una lista de opciones, seis rellenos de color se leen peor que seis
+   líneas de texto. */
+.pv-status-select option {
+  background: var(--bg-card-solid);
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+.pv-progress { display: flex; align-items: center; gap: 0.4rem; }
+
+.pv-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.pv-bar-fill { display: block; height: 100%; border-radius: 9999px; }
+
+.pv-bar-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.72rem;
   color: var(--text-muted);
-  margin-top: 0.25rem;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  min-width: 2.4rem;
+  text-align: right;
 }
-.pv-client-name { color: var(--text-main); font-weight: 600; }
-.pv-sub { color: var(--text-muted); font-size: 0.76rem; }
+
+.pv-date {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+/* El vencido lleva el icono Y el color: el rojo y el gris son el mismo color
+   con deuteranopía, y de esta marca depende a qué proyecto se corre. */
+.pv-date.is-overdue { color: var(--accent-rose); font-weight: 700; }
+
+.pv-cell-actions { text-align: center; }
+
+.pv-row-edit {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  padding: 0.15rem 0.35rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, border-color 0.12s ease;
+}
+
+/* El lápiz aparece al pasar por encima de la fila, como en un tablero: con
+   ochenta filas, ochenta botones a la vista son ochenta manchas. Se queda
+   visible al enfocarlo con el teclado, que es lo que impide que desaparezca
+   para quien no usa el mouse. */
+.pv-row:hover .pv-row-edit,
+.pv-row-edit:focus-visible { opacity: 1; border-color: var(--border-color); }
+
+/* --- Totales del grupo ---------------------------------------------------- */
+
+.pv-sum-row td {
+  background: var(--surface-1);
+  padding: 0 0.6rem;
+  height: 1.9rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.pv-sum-row td + td { border-left: 1px solid var(--border-color); }
+
+.pv-sum-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.pv-sum-value {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.pv-sum-value.is-overdue { color: var(--accent-rose); font-weight: 700; }
 
 /* --- Tipo de proyecto ---------------------------------------------------- */
 
@@ -1227,41 +1919,28 @@ onMounted(() => {
   cursor: help;
 }
 
-.pv-progress-cell { min-width: 150px; }
-.pv-bar { margin-bottom: 0.3rem; }
-
-.pv-deadline { white-space: nowrap; font-size: 0.8rem; color: var(--text-muted); }
-.pv-deadline.is-overdue { color: var(--accent-rose); font-weight: 600; }
-
-.pv-actions { text-align: right; }
-.pv-action-label { display: none; }
-
-.row-edit-btn {
-  padding: 0.3rem 0.6rem;
-  font-size: 0.85rem;
-  line-height: 1;
-}
-
 /* --- Equipo: círculos ---------------------------------------------------- */
 
 /* Los círculos se superponen un poco: así cuatro personas ocupan lo que
    ocuparían dos y la columna no empuja al resto de la tabla. */
 .pv-avatars { display: flex; align-items: center; }
-.pv-avatars > * + * { margin-left: -0.5rem; }
+.pv-avatars > * + * { margin-left: -0.4rem; }
 
 .pv-avatar {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  /* 26 px y no 32: la fila del tablero mide 2.3rem, y un círculo de 32 con su
+     estrella asomando por arriba se sale del renglón y pisa la fila de encima. */
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
   border-radius: 50%;
   border: 2px solid var(--bg-card);
   background: var(--surface-4);
   color: #FFFFFF;
-  font-size: 0.72rem;
+  font-size: 0.64rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   overflow: visible;
@@ -1280,9 +1959,9 @@ onMounted(() => {
 
 .pv-avatar-crown {
   position: absolute;
-  top: -6px;
-  right: -4px;
-  font-size: 0.6rem;
+  top: -5px;
+  right: -3px;
+  font-size: 0.5rem;
   color: var(--primary);
   text-shadow: 0 0 2px var(--bg-card), 0 0 2px var(--bg-card);
 }
@@ -1310,7 +1989,6 @@ onMounted(() => {
 
 /* --- Vacíos y carga ------------------------------------------------------ */
 
-.pv-loading { padding: 2rem; text-align: center; color: var(--text-muted); font-size: 0.9rem; }
 
 .pv-no-results {
   padding: 2.5rem 1.25rem;
@@ -1351,6 +2029,17 @@ onMounted(() => {
  * las acciones. Cada fila pasa a ser una tarjeta y cada celda lleva su rótulo
  * (el `data-label` del template), que es lo que la cabecera ya no puede decir.
  */
+/*
+ * En el celular la tabla no se achica: se vuelve tarjetas. Una grilla de ocho
+ * columnas en 380 px solo se puede leer arrastrándola de lado, y la cabecera
+ * pegajosa queda fuera de la pantalla. Cada celda lleva su rótulo en
+ * `data-label`, así que se lee "Cliente: …" en vez de una columna sin cabecera.
+ * Es la misma decisión que Cobranzas y el Setter Funnel.
+ *
+ * Las cabeceras de grupo SIGUEN siendo cabeceras de grupo: en una lista de
+ * tarjetas son lo único que dice dónde empieza y termina cada bloque, y
+ * plegarlas es todavía más útil acá que en el escritorio.
+ */
 @media (max-width: 1000px) {
   .pv-panel { overflow-x: visible; padding: 0.75rem; }
 
@@ -1359,9 +2048,10 @@ onMounted(() => {
   .projects-table tr,
   .projects-table td { display: block; width: 100%; }
 
+  .projects-table { min-width: 0; table-layout: auto; }
   .projects-table thead { display: none; }
 
-  .projects-table tbody tr {
+  .pv-row {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     background: var(--bg-card);
@@ -1369,20 +2059,22 @@ onMounted(() => {
     margin-bottom: 0.75rem;
   }
 
-  .projects-table tbody tr.is-locked { border-left: 4px solid var(--accent-amber); }
-  .projects-table tbody tr.is-locked td:first-child { box-shadow: none; }
+  .pv-row.is-locked { border-left: 4px solid var(--accent-amber); }
 
-  .projects-table td {
+  .pv-row td,
+  .pv-sum-row td {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
+    height: auto;
     padding: 0.4rem 0;
     border-bottom: none;
+    border-left: none;
     text-align: right;
   }
 
-  .projects-table td::before {
+  .pv-row td::before {
     content: attr(data-label);
     flex: 0 0 auto;
     text-align: left;
@@ -1393,26 +2085,61 @@ onMounted(() => {
     font-weight: 600;
   }
 
-  /* El tema del proyecto es el título de la tarjeta: ocupa la línea entera. */
-  .projects-table td.topic-cell {
+  /* El tema del proyecto es el título de la tarjeta: ocupa la línea entera y
+     deja de recortarse, porque acá sí hay sitio para que se lea completo. */
+  .pv-row td.pv-cell-topic {
     display: block;
+    white-space: normal;
     text-align: left;
-    padding-bottom: 0.6rem;
+    padding: 0 0 0.6rem;
     margin-bottom: 0.4rem;
     border-bottom: 1px solid var(--border-color);
   }
 
-  .projects-table td.topic-cell::before { content: none; }
-  .topic-cell { max-width: none; }
+  .pv-row td.pv-cell-topic::before { content: none; }
+  .pv-row td.pv-cell-client,
+  .pv-row td.pv-cell-study,
+  .pv-row td.pv-cell-type { white-space: normal; }
   .pv-topic-link { font-size: 0.95rem; }
 
+  /* La franja de color del grupo pasa al borde de la tarjeta: en una tarjeta
+     con padding, una barra absoluta de 3px queda flotando en el aire. */
+  .pv-rail { display: none; }
+  .pv-row td.pv-cell-topic { padding-left: 0; }
+
   .pv-avatars { justify-content: flex-end; }
-  .pv-progress-cell .metric-bar-bg { min-width: 140px; }
-  .pv-actions { justify-content: flex-end; padding-top: 0.6rem; }
-  .pv-actions::before { content: none; }
-  .pv-action-label { display: inline; }
-  .row-edit-btn { padding: 0.45rem 0.9rem; }
-  .status-select { max-width: 60%; }
+
+  /* La celda de estado deja de ser un bloque de color a ancho completo: en una
+     tarjeta, una banda de color de borde a borde tapa al resto de los datos.
+     Vuelve a ser una píldora, que es como se ve el estado en el resto del
+     panel. */
+  .pv-row td.pv-cell-status {
+    background: none;
+    color: inherit;
+    padding: 0.4rem 0;
+  }
+
+  .pv-status-select,
+  .pv-status-locked {
+    width: auto;
+    height: auto;
+    padding: 0.2rem 0.6rem;
+    border-radius: 9999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+  }
+
+  .pv-progress { flex: 1; }
+  .pv-row-edit { opacity: 1; border-color: var(--border-color); padding: 0.4rem 0.8rem; }
+
+  /* Los totales del grupo se leen de corrido al pie, sin rótulos ni celdas
+     vacías: una fila de ocho celdas convertida en ocho renglones, cinco de
+     ellos en blanco, es ruido. */
+  .pv-sum-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; padding: 0 0.25rem 0.75rem; }
+  .pv-sum-row td { padding: 0; background: none; width: auto; }
+  .pv-sum-row td:empty { display: none; }
+  .pv-sum-row td.pv-cell-progress { flex: 1 1 8rem; }
 }
 
 @media (max-width: 560px) {
@@ -1425,39 +2152,14 @@ onMounted(() => {
   .pv-search-wrap { flex: 1 1 100%; }
 }
 
-/* --- Estados, aviso de bloqueo y vacío (sin cambios) --------------------- */
+/* --- Vacío ---------------------------------------------------------------- */
 
-.topic-cell { color: var(--text-main); font-weight: 500; }
-
-.status-select {
-  width: auto;
-  padding: 0.35rem 0.6rem;
-  font-size: 0.8rem;
-}
-
-.status-pill {
-  display: inline-block;
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.status-creado { background: rgba(191, 194, 199, 0.18); color: var(--text-muted); border: 1px solid rgba(191, 194, 199, 0.4); }
-.status-activo { background: rgba(46, 125, 70, 0.15); color: #5FBE79; border: 1px solid rgba(46, 125, 70, 0.35); }
-.status-iniciado { background: rgba(201, 146, 46, 0.15); color: var(--accent-amber); border: 1px solid rgba(201, 146, 46, 0.35); }
-.status-en-desarrollo { background: rgba(111, 129, 37, 0.15); color: var(--on-tint-strong); border: 1px solid rgba(111, 129, 37, 0.35); }
-.status-entregado { background: rgba(191, 194, 199, 0.15); color: var(--accent-silver); border: 1px solid rgba(191, 194, 199, 0.35); }
-.status-cancelado { background: rgba(200, 85, 50, 0.15); color: var(--accent-rose); border: 1px solid rgba(200, 85, 50, 0.35); }
-
-/* Aviso de proyecto a la espera del visto bueno de Finanzas. */
-.locked-note {
-  margin-top: 0.3rem;
-  font-size: 0.7rem;
-  line-height: 1.35;
-  color: var(--accent-amber);
-  cursor: help;
-}
+/*
+ * La paleta de los seis estados ya NO vive acá: se mudó a `src/style.css`,
+ * donde la comparten esta pantalla y la ficha del proyecto. Estaba copiada
+ * entera en las dos, así que corregir un color acá dejaba la ficha diciendo
+ * otra cosa.
+ */
 
 .projects-empty-card {
   padding: 2.5rem 1.5rem;

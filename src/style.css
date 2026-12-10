@@ -800,6 +800,75 @@ p.section-subheading {
 :root[data-theme="dark"] .pill-danger { color: #E8917A; }
 :root[data-theme="dark"] .pill-info { color: #AEB89E; }
 
+/* ---------------------------------------------------------------------------
+   Estado de un PROYECTO — un solo sistema para el tablero (`ProjectsView`) y
+   la ficha (`ProjectDetailView`).
+
+   Estaba copiado entero en el `<style scoped>` de las dos vistas, así que
+   corregir un color en la tabla dejaba la ficha del proyecto diciendo otra
+   cosa. Vive acá por la misma razón que `.pill-toggle`: lo usan dos pantallas
+   y la tercera que lo necesite lo hereda en vez de volver a escribirlo.
+
+   Van **rellenas de color y con el texto encima**, no teñidas: en una tabla
+   densa el estado es la columna que se barre de un vistazo, y una píldora
+   pálida obliga a leerla fila por fila. El relleno obliga a elegir el color
+   del texto por estado —claro sobre los oscuros, oscuro sobre los claros—, que
+   es lo que permite que la escala vaya de claro a oscuro en vez de tener que
+   ser toda oscura para que el blanco se lea.
+
+   La escala es, antes que nada, una **rampa de claridad**: «Creado» es lo más
+   claro y «Cancelado» lo más oscuro. El tono ayuda a reconocerlos, pero es la
+   claridad la que sobrevive a cualquier daltonismo — y aun así el nombre del
+   estado va SIEMPRE escrito dentro, que es la regla del panel.
+
+   Comprobado (texto sobre su propio fondo / ΔE76 del peor par simulando
+   deuteranopía y protanopía): los seis pasan 4.5:1 —de 4.79:1 el más justo
+   («En Desarrollo») a 9.35:1— y el par más parecido, «En Desarrollo» contra
+   «Cancelado», queda en ΔE 13.4 con deuteranopía, que se distingue.
+
+   Los rellenos son los **mismos en los dos temas** a propósito: son fichas de
+   color sólido, no tintes que dependan del fondo, así que un proyecto se ve
+   igual en claro y en oscuro. La única excepción es «Creado» —el estado
+   neutro—, que en claro es un gris pálido y en oscuro tiene que serlo también:
+   un chip casi blanco sobre fondo negro grita justo en el estado que significa
+   "todavía no pasó nada".
+--------------------------------------------------------------------------- */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.18rem 0.6rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Cada relleno es además un token, porque el color del estado lo necesita algo
+   más que la píldora: la franja de color con la que el tablero de Proyectos
+   marca un grupo entero. Con el hex escrito dos veces, corregir uno deja la
+   franja de un color y la píldora de otro. */
+:root {
+  --status-fill-creado: #D5D8CC;
+  --status-fill-activo: #7FB2E8;
+  --status-fill-iniciado: #E0A93F;
+  --status-fill-en-desarrollo: #677A1F;
+  --status-fill-entregado: #2E7D46;
+  --status-fill-cancelado: #8E3220;
+}
+
+:root[data-theme="dark"] { --status-fill-creado: #3A4038; }
+
+.status-creado { background: var(--status-fill-creado); color: #2B3026; }
+.status-activo { background: var(--status-fill-activo); color: #10324F; }
+.status-iniciado { background: var(--status-fill-iniciado); color: #3A2A05; }
+.status-en-desarrollo { background: var(--status-fill-en-desarrollo); color: #FFFFFF; }
+.status-entregado { background: var(--status-fill-entregado); color: #FFFFFF; }
+.status-cancelado { background: var(--status-fill-cancelado); color: #FFFFFF; }
+
+:root[data-theme="dark"] .status-creado { color: #D7DACE; }
+
 /* Tabla de datos — cabecera mono en mayúsculas (registro/expediente), filas
    con hover suave. Un solo look para todas las tablas del panel. */
 .data-table-wrapper {
