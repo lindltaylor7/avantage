@@ -128,7 +128,7 @@ export class NotificationRoutingService {
    * Reemplaza el reparto de UN tipo.
    *
    * Se guarda tipo por tipo y no la matriz entera porque la pantalla se edita
-   * marcando casillas: mandar las quince filas en cada clic haría que dos
+   * marcando casillas: mandar las dieciocho filas en cada clic haría que dos
    * personas configurando a la vez se pisaran el trabajo entero en vez de la
    * casilla que tocaron.
    *

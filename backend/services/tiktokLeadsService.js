@@ -458,7 +458,15 @@ export async function persistTikTokLead(leadService, data, { conflicts = null } 
     const lead = await leadService.attachTikTokLeadToExisting(match.lead, {
       ...atribucion,
       note: notesParts.join('\n'),
-      method
+      method,
+      /*
+       * Esto SÍ es una llegada: la descarga trajo un envío de formulario
+       * de esta persona y se está colgando de su ficha.
+       * `#completeAttribution()`, que llama al mismo método para
+       * rellenar atribución vieja, no pasa este flag: ahí nadie llenó
+       * nada hoy.
+       */
+      arrival: true
     });
 
     /*

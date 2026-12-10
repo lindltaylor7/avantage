@@ -17,6 +17,8 @@ import { ctwaAttribution, leadOrigin } from './leadOrigin.js';
 import { ATTRIBUTION_METHODS, confidenceFor, writesAttribution } from './attributionEvidence.js';
 import { activeMeetingForLead } from './scheduledMeetingService.js';
 import { acceptsLossReason, normalizeLossReason } from './lossReason.js';
+import { ARRIVALS } from './formLeadNotice.js';
+import { FormLeadNoticeService } from './formLeadNoticeService.js';
 
 /**
  * Dígitos con los que se compara un teléfono.
@@ -325,7 +327,7 @@ export function duplicateLeadError(duplicates) {
  * del chatbot y prospectos capturados en la Base de Datos).
  */
 export class LeadService {
-  constructor({ stageChangeService, userService, commissionService, routingService, metaConversionsService, tiktokConversionsService } = {}) {
+  constructor({ stageChangeService, userService, commissionService, routingService, metaConversionsService, tiktokConversionsService, formLeadNoticeService } = {}) {
     this.stageChanges = stageChangeService || new LeadStageChangeService();
     this.users = userService || new UserService();
     this.commissions = commissionService || new CommissionService();
@@ -337,6 +339,19 @@ export class LeadService {
      * `tiktokConversionsService.js`).
      */
     this.tiktokConversions = tiktokConversionsService || new TikTokConversionsService();
+    /*
+     * El aviso al equipo comercial de que llegó alguien por formulario. Viaja
+     * dentro de `leadService` por la misma razón que la comisión de la setter y
+     * las dos conversiones: hay varios caminos de alta —el formulario de Meta,
+     * el de TikTok y el evaluador de la web— y todos pasan por `createLead()`,
+     * así que puesto en cada ruta el cuarto que se agregue se olvida y nadie se
+     * entera de que no avisó.
+     *
+     * Queda apagado sin un `notificationService` (los scripts de diagnóstico y
+     * los tests instancian el servicio sin él), así que el valor por defecto no
+     * intenta nada y no cuesta nada.
+     */
+    this.formNotices = formLeadNoticeService || new FormLeadNoticeService();
   }
 
   async createLead({
@@ -529,7 +544,26 @@ export class LeadService {
     fila.attribution_confidence = confidenceFor(method);
 
     const [id] = await db('leads').insert(fila);
-    return this.getLeadById(id);
+    const lead = await this.getLeadById(id);
+
+    /*
+     * Avisarle al equipo comercial que llegó alguien por formulario.
+     *
+     * Va acá y no en cada camino de alta por lo mismo que la comisión y las
+     * conversiones: los tres formularios (Meta, TikTok y el evaluador de la
+     * web) pasan por este método, y el servicio decide por el CANAL del
+     * origen —no por una lista de `source`—, así que el camino de formulario
+     * que se agregue mañana queda cubierto sin tocar nada. Lo que una persona
+     * cargó a mano no avisa: ya lo sabe quien lo cargó.
+     *
+     * NO se espera a propósito. El aviso es la capa de encima: el lead ya
+     * quedó guardado y repartido, que es lo que no se puede perder, y una
+     * campana lenta o un Firebase caído no pueden tumbar el webhook de Meta
+     * —que ya respondió 200, así que un fallo acá no se reintenta nunca y el
+     * lead se perdería en silencio—. El servicio se traga sus propios errores.
+     */
+    void this.formNotices.notifyArrival(lead);
+    return lead;
   }
 
   async createProspect(data) {
@@ -910,8 +944,24 @@ export class LeadService {
    * Nunca pisa el estado ni los datos que el equipo ya trabajó: suma el
    * marcador y las respuestas del formulario a las notas, y completa la
    * atribución de Meta solo si estaba vacía.
+   *
+   * `arrival` es "esto es la llegada de un formulario AHORA", y vale para los
+   * tres `attach*`: es lo que decide si al equipo comercial le suena el aviso
+   * de que esta persona volvió a llenar el formulario. Por defecto es `false`,
+   * **al revés de `autoRoute` en `createLead()`**, y a propósito: estos
+   * métodos tienen dos clases de llamador y la mayoría NO son llegadas —la
+   * conciliación diaria que completa la atribución de fichas viejas
+   * (`#completeAttribution()`) y la resolución de un caso de
+   * `attribution_conflicts` pasan por acá sobre leads de hace semanas—. Con el
+   * valor por defecto en `true`, una corrida del barrido le mandaría al equipo
+   * veinte avisos de "volvió a llenar el formulario" por gente que no llenó
+   * nada hoy, que es la forma más rápida de que estos avisos se dejen de
+   * mirar. El precio es el de siempre —el camino de llegada que se agregue
+   * mañana tiene que acordarse de pasarlo— y se paga porque acá el fallo
+   * silencioso (un aviso que no sale) se nota mirando el tablero, mientras que
+   * el ruidoso (veinte avisos falsos) rompe la confianza en el canal entero.
    */
-  async attachMetaLeadToExisting(lead, { leadgenId, formId, adId, adsetId, campaignId, adName, adsetName, campaignName, platform, createdTime, note, method = null }) {
+  async attachMetaLeadToExisting(lead, { leadgenId, formId, adId, adsetId, campaignId, adName, adsetName, campaignName, platform, createdTime, note, method = null, arrival = false }) {
     const patch = {};
 
     /*
@@ -953,7 +1003,11 @@ export class LeadService {
     Object.assign(patch, this.#evidenceFor(lead, method));
 
     if (Object.keys(patch).length) await db('leads').where({ id: lead.id }).update(patch);
-    return this.getLeadById(lead.id);
+    const actualizado = await this.getLeadById(lead.id);
+    if (arrival) {
+      void this.formNotices.notifyArrival(actualizado, { returning: true, via: ARRIVALS.metaForm });
+    }
+    return actualizado;
   }
 
   /**
@@ -974,7 +1028,7 @@ export class LeadService {
    * WhatsApp y después llenó el formulario de TikTok es el caso normal, no la
    * excepción.
    */
-  async attachTikTokLeadToExisting(lead, { leadId, pageId, adId, adgroupId, campaignId, adName, adgroupName, campaignName, parentAdId, creativeId, videoId, videoName, createdTime, note, method = null }) {
+  async attachTikTokLeadToExisting(lead, { leadId, pageId, adId, adgroupId, campaignId, adName, adgroupName, campaignName, parentAdId, creativeId, videoId, videoName, createdTime, note, method = null, arrival = false }) {
     const patch = {};
 
     /*
@@ -1026,7 +1080,11 @@ export class LeadService {
     Object.assign(patch, this.#evidenceFor(lead, method));
 
     if (Object.keys(patch).length) await db('leads').where({ id: lead.id }).update(patch);
-    return this.getLeadById(lead.id);
+    const actualizado = await this.getLeadById(lead.id);
+    if (arrival) {
+      void this.formNotices.notifyArrival(actualizado, { returning: true, via: ARRIVALS.tiktokForm });
+    }
+    return actualizado;
   }
 
   /**
@@ -1224,7 +1282,7 @@ export class LeadService {
    * una evaluación nueva retrocediera a un lead cerrado — ni el tema ni los
    * datos académicos que el equipo ya pudo haber corregido a mano.
    */
-  async attachEvaluationToExisting(lead, { overallViabilityScore, viabilityLevel, topic, additionalNotes }) {
+  async attachEvaluationToExisting(lead, { overallViabilityScore, viabilityLevel, topic, additionalNotes, arrival = false }) {
     const patch = {};
     if (overallViabilityScore != null) patch.overall_viability_score = overallViabilityScore;
     if (viabilityLevel) patch.viability_level = viabilityLevel;
@@ -1235,7 +1293,11 @@ export class LeadService {
     patch.additional_notes = notasPrevias ? `${notasPrevias}\n\n${nota}` : nota;
 
     await db('leads').where({ id: lead.id }).update(patch);
-    return this.getLeadById(lead.id);
+    const actualizado = await this.getLeadById(lead.id);
+    if (arrival) {
+      void this.formNotices.notifyArrival(actualizado, { returning: true, via: ARRIVALS.evaluator });
+    }
+    return actualizado;
   }
 
   /**

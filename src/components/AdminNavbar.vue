@@ -83,7 +83,7 @@
                 :class="{ 'is-unread': !notif.is_read }"
               >
                 <button type="button" class="notif-item-main" @click="openNotification(notif)">
-                  <span class="notif-item-icon">{{ notif.type === 'meeting_booked' ? '📅' : '⚠️' }}</span>
+                  <span class="notif-item-icon">{{ notifIcon(notif) }}</span>
                   <span class="notif-item-body">
                     <strong class="notif-item-title">{{ notif.title }}</strong>
                     <!--
@@ -267,6 +267,33 @@ const expandedNotifs = ref(new Set());
  * eso el umbral se queda corto en vez de pasarse.
  */
 const NOTIF_CLAMP_CHARS = 100;
+
+/*
+ * El icono de cada aviso.
+ *
+ * Era un ternario inline que mostraba 📅 para la reunión agendada y ⚠️ para
+ * todo lo demás, y "todo lo demás" dejó de ser solo alertas: un lead que acaba
+ * de llenar el formulario no es una advertencia —es trabajo que entró— y
+ * pintarlo con el signo de peligro es lo que hace que estos avisos se dejen de
+ * mirar. Lo que no está en la tabla sigue cayendo en ⚠️, que es el valor
+ * correcto para lo que no se sabe: el backend puede sumar un tipo sin que esta
+ * pantalla se actualice, igual que la tabla de la app móvil
+ * (`mobile/lib/ui/notification_meta.dart`).
+ */
+const NOTIF_ICONS = {
+  form_lead_received: '📝',
+  meeting_booked: '📅',
+  whatsapp_daily_agenda: '🗓️',
+  income_verified: '✅',
+  client_payment_uploaded: '🧾',
+  deliverables_unlocked: '🔓',
+  project_created: '📁',
+  team_notice: '📣'
+};
+
+function notifIcon(notif) {
+  return NOTIF_ICONS[notif?.type] || '⚠️';
+}
 
 function isLongNotif(notif) {
   const body = notif.body || '';

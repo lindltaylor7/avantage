@@ -105,7 +105,15 @@ export async function persistMetaLead(leadService, data) {
   if (existente) {
     const lead = await leadService.attachMetaLeadToExisting(existente, {
       ...atribucion,
-      note: notesParts.join('\n')
+      note: notesParts.join('\n'),
+      /*
+       * Esto SÍ es una llegada: el webhook (y la conciliación, que entra
+       * por acá) acaban de recibir un envío de formulario de esta
+       * persona. Lo que no avisa es el backfill de atribución, que pasa
+       * por el mismo método sobre fichas de hace semanas y no pasa este
+       * flag.
+       */
+      arrival: true
     });
     return { lead, created: false };
   }

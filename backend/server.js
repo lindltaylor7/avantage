@@ -73,6 +73,7 @@ import { DeliverableCalendarService } from './services/deliverableCalendarServic
 import { ScheduledMeetingService, activeMeetingForLead } from './services/scheduledMeetingService.js';
 import { CalendarSyncService } from './services/calendarSyncService.js';
 import { NotificationService } from './services/notificationService.js';
+import { FormLeadNoticeService } from './services/formLeadNoticeService.js';
 import { NotificationRoutingService } from './services/notificationRoutingService.js';
 import { DeviceTokenService } from './services/deviceTokenService.js';
 import { PushService } from './services/pushService.js';
@@ -175,6 +176,35 @@ const commissionService = new CommissionService();
 // Cobranzas no tiene tablas propias: es `finance_income` vista desde el trabajo
 // de cobrar, así que comparte el servicio del libro contable.
 const collectionService = new CollectionService({ commissionService });
+/*
+ * La campana del panel, el push a la app móvil y el reparto de los avisos
+ * automáticos entre perfiles.
+ *
+ * Se construyen acá arriba —antes de `leadService` y de `projectService`—
+ * porque los dos llevan un aviso adentro: el de proyecto nuevo y el de que
+ * llegó un lead por formulario. El orden entre ellos tampoco es libre: el push
+ * va antes que la campana porque `notificationService.create()` empuja por ahí
+ * (es el punto único por el que nace toda notificación del panel, así que
+ * colgar el push de ahí es lo que hace que el sitio número diecinueve que cree
+ * una no se olvide de avisar al teléfono), y el reparto por perfiles va antes
+ * que la campana porque de él dependen sus DOS canales —qué filtro aplica la
+ * lectura y a qué teléfonos sale el push—, que tienen que resolver el público
+ * con las MISMAS filas o el aviso le suena en el bolsillo a alguien que
+ * después no lo encuentra en el panel.
+ */
+const deviceTokenService = new DeviceTokenService();
+const pushService = new PushService({ deviceTokenService });
+const notificationRoutingService = new NotificationRoutingService();
+const notificationService = new NotificationService({ pushService, routingService: notificationRoutingService });
+/*
+ * El aviso de que llegó alguien por formulario. Viaja dentro de `leadService`
+ * porque el disparador es el ALTA y los tres formularios —el instantáneo de
+ * Meta, el de TikTok y el evaluador público de la web— pasan todos por
+ * `createLead()`: colgado de cada ruta, el cuarto camino que se agregue se
+ * olvida y nadie se entera de que no avisó. Mismo patrón y mismas razones que
+ * el aviso de proyecto nuevo dentro de `projectService`.
+ */
+const formLeadNoticeService = new FormLeadNoticeService({ notificationService });
 // Conversiones hacia Meta: el lead que Meta nos mandó vuelve a Meta con la
 // etapa en la que terminó. Se inyecta en leadService porque el disparador es el
 // cambio de etapa, que tiene un único camino (`updateLeadStatus`).
@@ -197,7 +227,8 @@ const tiktokConversionsService = new TikTokConversionsService({ ads: tiktokAdsSe
 const leadService = new LeadService({
   commissionService,
   metaConversionsService,
-  tiktokConversionsService
+  tiktokConversionsService,
+  formLeadNoticeService
 });
 const funnelColumnService = new FunnelColumnService();
 // Las etapas del Setter Funnel: tabla aparte de las de Ventas a propósito, ver
@@ -205,24 +236,6 @@ const funnelColumnService = new FunnelColumnService();
 const setterFunnelColumnService = new SetterFunnelColumnService();
 const careerCatalogService = new CareerCatalogService();
 const clientAccountService = new ClientAccountService();
-// La campana del panel se construye acá arriba porque el aviso de proyecto
-// nuevo la necesita, y ese aviso viaja dentro de projectService.
-// Los dispositivos de la app movil y el push de Firebase. Se construyen
-// ANTES de la campana porque `notificationService.create()` empuja por aca: es
-// el punto unico por el que nace toda notificacion del panel, asi que colgar
-// el push de ahi es lo que hace que el noveno sitio que cree una no se olvide
-// de avisar al telefono.
-const deviceTokenService = new DeviceTokenService();
-const pushService = new PushService({ deviceTokenService });
-/*
- * El reparto de los avisos automaticos entre perfiles. Va ANTES de la campana
- * porque de el dependen sus dos canales: que filtro aplica la lectura y a que
- * telefonos sale el push. Los dos tienen que resolver el publico con las
- * MISMAS filas, o el aviso le suena en el bolsillo a alguien que despues no lo
- * encuentra en el panel.
- */
-const notificationRoutingService = new NotificationRoutingService();
-const notificationService = new NotificationService({ pushService, routingService: notificationRoutingService });
 // Los avisos que el equipo se escribe a mano: son filas de `notifications`
 // con autor, no una tabla paralela. Ver la cabecera de `noticeService.js`.
 const noticeService = new NoticeService({ notificationService });
@@ -2713,7 +2726,10 @@ app.post('/api/evaluate', async (req, res) => {
           overallViabilityScore: reportData.evaluation.overallViabilityScore,
           viabilityLevel: reportData.evaluation.viabilityLevel,
           topic,
-          additionalNotes
+          additionalNotes,
+          // Alguien acaba de llenar el evaluador: al equipo comercial le suena
+          // el aviso igual que con una ficha nueva, diciendo que ya existía.
+          arrival: true
         });
         console.log(`💾 [Leads] Evaluación agregada al lead existente #${lead.id} (${phone})`);
       } else {

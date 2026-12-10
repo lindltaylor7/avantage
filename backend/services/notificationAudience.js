@@ -1,10 +1,11 @@
 import { MANUAL_NOTICE_TYPE } from './noticeService.js';
+import { FORM_LEAD_NOTICE_TYPE } from './formLeadNotice.js';
 
 /**
  * Qué notificación automática le toca a qué perfil.
  *
  * Todas las automáticas nacen con `user_id` en NULL —"para todos"—, que era lo
- * correcto cuando eran ocho avisos del negocio. Hoy son quince tipos muy
+ * correcto cuando eran ocho avisos del negocio. Hoy son dieciocho tipos muy
  * distintos entre sí y le suenan en el teléfono a todo el mundo: el
  * "Recordatorio de reunión sin entregar" le interesa a quien lleva la agenda,
  * "pago verificado" a Finanzas, y "escribió y nadie le respondió" a quien
@@ -40,7 +41,7 @@ import { MANUAL_NOTICE_TYPE } from './noticeService.js';
 
 /**
  * El catálogo de lo que el sistema avisa, agrupado por el trabajo al que
- * pertenece. Es lo que se le ofrece a quien configura: una lista de quince
+ * pertenece. Es lo que se le ofrece a quien configura: una lista de dieciocho
  * claves como `whatsapp_reminder_undeliverable` no se puede repartir entre
  * perfiles porque nadie sabe qué significan.
  *
@@ -54,6 +55,21 @@ import { MANUAL_NOTICE_TYPE } from './noticeService.js';
  * ellas por su perfil — dos reglas peleando por el mismo aviso.
  */
 export const NOTIFICATION_TYPES = [
+  // ── Leads que acaban de entrar ─────────────────────────────────────────
+  {
+    type: FORM_LEAD_NOTICE_TYPE,
+    group: 'Leads que acaban de entrar',
+    label: 'Llegó un lead por formulario',
+    /*
+     * Es el único tipo que la migración siembra ya repartido (a Setter, Closer
+     * y Comercial), y puede hacerlo porque nace con la función: nadie lo estaba
+     * recibiendo antes, así que acotarlo no le quita un aviso a nadie. Para los
+     * diecisiete tipos anteriores el valor por defecto tiene que seguir siendo
+     * "para todos", que es el comportamiento que ya tenían.
+     */
+    description: 'Alguien llenó el formulario de Meta, el de TikTok o el evaluador de la web. Trae su celular, su carrera, el anuncio y a quién se lo repartió el sistema. De fábrica va a los perfiles comerciales.'
+  },
+
   // ── Leads que esperan respuesta ────────────────────────────────────────
   {
     type: 'unanswered_inbound',

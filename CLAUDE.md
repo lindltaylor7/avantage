@@ -2799,11 +2799,13 @@ antes de tocar el arranque de producción.
   Avan agenda a las 11 de la noche o un pago verificado se veían cuando alguien
   se acordaba de mirar.
   **Se cuelga de `notificationService.create()` y no de cada ruta**: es el punto
-  único por el que nace toda notificación del panel —hoy ocho sitios: el bot
-  (cuatro), los dos avisos de Finanzas, el de proyecto nuevo y el del portal del
-  cliente— y es la misma razón por la que el aviso de proyecto nuevo vive en
-  `projectService` y no en sus tres rutas de alta: puesto en cada llamador, el
-  noveno que se agregue se olvida y nadie se entera de que no avisó. El envío
+  único por el que nace toda notificación del panel —hoy nueve sitios: el bot
+  (cuatro), los dos avisos de Finanzas, el de proyecto nuevo, el del portal del
+  cliente y el de que llegó un lead por formulario— y es la misma razón por la
+  que el aviso de proyecto nuevo vive en `projectService` y no en sus tres rutas
+  de alta, y el de formulario en `createLead()` y no en los tres caminos que lo
+  reciben: puesto en cada llamador, el décimo que se agregue se olvida y nadie
+  se entera de que no avisó. El envío
   **no espera ni lanza**: la fila ya quedó asentada, que es lo que la campana
   necesita, y un FCM lento o caído no puede demorar el cierre de una venta ni
   tumbar el webhook del bot.
@@ -2950,7 +2952,7 @@ antes de tocar el arranque de producción.
   (`notification_routing`, `notificationAudience.js` con test,
   `notificationRoutingService.js`, `GET`/`PUT /api/notification-routing` bajo `roles.manage`,
   tercera pestaña de `/admin/avisos`). Todas las automáticas nacen con `user_id` en NULL —"para
-  todos"—, que era lo correcto cuando eran ocho avisos del negocio; hoy son diecisiete tipos muy
+  todos"—, que era lo correcto cuando eran ocho avisos del negocio; hoy son dieciocho tipos muy
   distintos y le suenan en el teléfono a todo el mundo: el "Recordatorio de reunión sin entregar"
   le interesa a quien lleva la agenda, "pago verificado" a Finanzas y "escribió y nadie le
   respondió" a quien trabaja leads. Con los tres mezclados la campana deja de mirarse — **645 sin
@@ -2999,6 +3001,77 @@ antes de tocar el arranque de producción.
   perfil del lector se consulta por su id y **no se lee del token**: el JWT lleva el nombre del rol
   y no su id, y dura 8 h — a quien le cambian el perfil seguiría recibiendo los avisos del anterior
   toda su sesión.
+- **Cuando llega alguien por formulario le suena el teléfono al equipo comercial**
+  (`formLeadNotice.js` —puro, con test— + `formLeadNoticeService.js`, tipo `form_lead_received`,
+  sembrado a los perfiles comerciales por
+  `20261217000000_route_form_lead_notice_to_sales_roles.js`). Era el único evento del embudo del
+  que nadie se enteraba: los tres caminos de formulario —el instantáneo de Meta, el de TikTok y el
+  evaluador público de la web— daban de alta la ficha, la repartían y ahí terminaban, así que el
+  lead quedaba esperando a que alguien entrara a mirar el tablero. Al contacto que escribe por
+  WhatsApp el bot le avisa de todo (la reunión agendada, el mensaje sin responder, la
+  transferencia) y se atiende en minutos; el de formulario —que es la MAYORÍA de lo que entra por
+  anuncios— podía pasar la tarde sin que nadie lo llamara: 109 de 450 leads sin una sola respuesta
+  en el corte del 10/11/2026.
+  **El disparador es el alta y vive en `createLead()`**, el punto común de los tres formularios,
+  por la misma razón que la comisión de la setter y las dos conversiones viajan dentro de
+  `leadService`: puesto en cada ruta, el cuarto camino que se agregue se olvida y nadie se entera
+  de que no avisó. Y **qué cuenta como formulario lo contesta `leadOrigin()`** —el canal, no una
+  lista propia de `source`—, así que el camino que se agregue mañana queda cubierto sin tocar nada
+  y el aviso no puede decir una plataforma mientras el exportable de Campañas dice otra. El alta
+  **manual** queda fuera (`created_by`): avisarle al equipo de un lead que alguien del equipo acaba
+  de tipear es ruido.
+  **Va "para todos" y acotado por perfil, no dirigido al responsable.** El reparto automático ya le
+  asigna un dueño a cada lead de formulario, así que un aviso dirigido sería más preciso y es lo
+  que se descartó por decisión del equipo: lo que se pidió es que los setters y los closers se
+  enteren de que entró un lead, no solo el dueño. El precio está medido y conviene tenerlo a la
+  vista —son varios leads al día sonando en todos los teléfonos, que es exactamente cómo la campana
+  llegó a 645 sin leer—, y el día que moleste el arreglo es la pantalla de reparto y no este
+  servicio. Es el **único tipo que nace ya repartido**, y puede hacerlo porque nace con la función:
+  nadie lo estaba recibiendo antes, así que acotarlo no le quita un aviso a nadie — al revés de lo
+  que pasaría con cualquiera de los diecisiete anteriores, donde el valor por defecto tiene que
+  seguir siendo "para todos". Los perfiles se eligen por el **nombre del rol** (las raíces de
+  `worksLeads()`: setter · closer · comercial · ventas · vendedor) y no por un permiso: `leads.view`
+  y `setter.view` los tienen también los administradores —por tenerlos todos— y Marketing, que ve
+  el funnel para medir campañas, así que preguntar por el permiso devuelve el panel entero. La
+  migración las **repite congeladas** en su propio archivo, por lo mismo que no importa una lista
+  de columnas: esa lista crece, y una migración ya aplicada no puede cambiar de significado porque
+  alguien le agregó una palabra meses después. Si NINGÚN rol se llama de forma comercial no se
+  siembra nada y el aviso queda para todos: sin filas lo ve el equipo entero y alguien lo acota,
+  mientras que sembrar una lista vacía lo dejaría encendido y sin público, que es el peor de los
+  dos estados. **Y tampoco se siembra si esos perfiles no tienen una sola cuenta**, que es el mismo
+  agujero por la otra puerta: `audienceUserIds()` devuelve una lista VACÍA —"no le toca a nadie",
+  distinto de `null`— así que el aviso se crearía, no saldría a ningún teléfono y la campana se lo
+  escondería a todos, incluido quien podría arreglarlo. Pasa de verdad: en un entorno recién
+  sembrado la única cuenta es el Administrador, que deliberadamente NO es un perfil comercial
+  (comprobado al aplicarla el 10/12/2026, donde quedó para todos por eso). Alcanza con que UNA
+  cuenta sea comercial para sembrar los perfiles comerciales enteros, así el setter que entre el
+  mes que viene queda cubierto sin tocar nada.
+  **El que YA tenía ficha también avisa, diciendo que ya estaba.** Los tres caminos cuelgan el
+  formulario nuevo de la ficha existente cuando coincide el teléfono (una persona es un lead, no
+  uno por cada formulario que llena) y eso no avisaba a nadie, aunque volver a llenar el formulario
+  es la señal de interés más fuerte que se puede dejar sin atender. El aviso lo dice con todas las
+  letras porque tratarlo como un lead nuevo manda a cargar datos que ya están y a llamar ignorando
+  lo que esa ficha cuenta. Ahí el aviso nombra **el formulario que llenó AHORA** (`via`) y no el
+  origen de la ficha, que puede ser un WhatsApp de hace tres meses; y el anuncio se rotula "Anuncio
+  de su ficha", porque sale del sello y no del envío — "Anuncio:" a secas al lado de "Formulario de
+  TikTok" afirmaría que ese envío vino de un anuncio de Meta, y de estos números cuelga el
+  presupuesto. Por eso el reingreso entra por un `arrival: true` **explícito** en los tres
+  `attach*`, con el valor por defecto en `false` al revés que `autoRoute`: esos métodos los llaman
+  también la conciliación diaria que completa atribución vieja (`#completeAttribution()`) y la
+  resolución de un caso de `attribution_conflicts`, sobre leads de hace semanas, así que con el
+  defecto al revés una corrida del barrido mandaría veinte avisos de "volvió a llenar el
+  formulario" por gente que no llenó nada hoy — y un canal que miente veinte veces deja de mirarse.
+  El cuerpo escribe **siempre** sus renglones, con "Sin celular" o "Sin asignar" cuando falta
+  (misma regla que el Asesor Operativo del aviso de pago: un renglón que solo sale cuando hay dato
+  hace creer que el aviso no trae el dato, y acá el que falta es justo el que hay que resolver), y
+  mantiene las dos convenciones de redacción del exportable: `sin dato` es "vino de un anuncio y
+  falta" y la ausencia del renglón es "acá no hay nada que poner" —un lead del evaluador no vino de
+  ningún anuncio—. El enlace apunta al tablero donde la tarjeta **está** (`isLeadInSalesFunnel()`,
+  el sello primero) con el `?lead=` que los dos tableros ya saben consumir, y si esa pregunta falla
+  el aviso sale igual apuntando al Setter Funnel: perder el aviso por no poder resolver el enlace
+  sería tirar el dato por el adorno. Nada de esto **puede tumbar un alta** —el webhook de Meta ya
+  respondió 200, así que un fallo acá no se reintenta nunca y el lead se perdería en silencio—, así
+  que se lanza con `void` y el servicio se traga sus propios errores.
 - **El aviso de la campana se puede abrir entero** ("Ver todo" en `AdminNavbar.vue`). El cuerpo se
   recorta a dos líneas (`-webkit-line-clamp: 2`) y estos avisos son párrafos —"escribió hace 1427
   min… Escribió: «Ok»… Hay que responderle a mano"—, así que lo que se leía era el principio de la

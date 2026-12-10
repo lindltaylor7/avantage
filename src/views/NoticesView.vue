@@ -681,7 +681,7 @@ const guardando = ref(null);
 
 const puedeEnrutar = computed(() => hasPermission('roles.manage'));
 
-/* Agrupados por el trabajo al que pertenecen: una lista plana de diecisiete
+/* Agrupados por el trabajo al que pertenecen: una lista plana de dieciocho
    avisos no se reparte entre perfiles porque no se ve de qué va cada uno. */
 const tiposPorGrupo = computed(() => {
   const grupos = [];
@@ -727,7 +727,7 @@ function toggleRole(type, roleId) {
 
 /*
  * Se guarda tipo por tipo, no la matriz entera: la pantalla se edita marcando
- * casillas, y mandar los diecisiete en cada clic haría que dos personas
+ * casillas, y mandar los dieciocho en cada clic haría que dos personas
  * configurando a la vez se pisaran el trabajo entero en vez de la casilla que
  * tocaron. La respuesta trae la configuración completa, así que la pantalla
  * queda mostrando lo que de verdad quedó guardado y no lo que se pidió.

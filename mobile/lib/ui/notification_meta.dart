@@ -5,9 +5,10 @@ import 'theme.dart';
 /// Cómo se ve y cómo se llama cada tipo de aviso.
 ///
 /// Los tipos son los que escribe el backend en `notifications.type`: hoy
-/// `meeting_booked`, `income_verified`, `project_created`,
-/// `client_payment_uploaded`, `deliverables_unlocked`, `post_booking_attention`,
-/// `whatsapp_daily_agenda` y `google_calendar_disconnected`.
+/// `form_lead_received`, `meeting_booked`, `income_verified`,
+/// `project_created`, `client_payment_uploaded`, `deliverables_unlocked`,
+/// `post_booking_attention`, `whatsapp_daily_agenda` y
+/// `google_calendar_disconnected`.
 ///
 /// Está en un solo sitio y no repartido por las tarjetas: es el vocabulario de
 /// la pantalla, y una copia por widget es como se llega a que la lista y el
@@ -22,6 +23,12 @@ class NotificationMeta {
   final Color color;
 
   static const _table = <String, NotificationMeta>{
+    // Llegó alguien por formulario (Meta, TikTok o el evaluador de la web).
+    // Va en oliva y no en terracota, que acá es el color de lo que necesita
+    // atención ahora ("Necesita un asesor", "Calendario desconectado"): esto no
+    // es que algo esté roto, es trabajo nuevo que entró — la misma clase de
+    // aviso que "Proyecto nuevo".
+    'form_lead_received': NotificationMeta('Lead por formulario', Icons.assignment_ind_outlined, Brand.olive),
     'meeting_booked': NotificationMeta('Reunión agendada', Icons.event_available_outlined, Brand.emerald),
     'post_booking_attention': NotificationMeta('Necesita un asesor', Icons.support_agent_outlined, Brand.terracotta),
     'whatsapp_daily_agenda': NotificationMeta('Agenda del día', Icons.today_outlined, Brand.olive),
