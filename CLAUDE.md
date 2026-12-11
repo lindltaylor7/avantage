@@ -467,6 +467,46 @@ antes de tocar el arranque de producción.
   todos los demás y se perdería al bajar a cargar una en «Capítulo 3». El campo se ve como texto
   suelto hasta que se lo enfoca, porque una caja con borde repetida al pie de cada grupo compite
   con las tareas de verdad, que son lo que hay que leer.
+- **Cada tarea tiene un responsable, y las opciones son el EQUIPO del proyecto**
+  (`tasks.assignee_user_id`, `backend/services/projectTeam.js` con su espejo `src/projectTeam.js` y
+  test que los compara caso por caso; columna «Responsable» en la tabla de tareas de
+  `ProjectDetailView.vue`, `PATCH /api/tasks/:id/assignee`). La ficha sabía QUÉ hay que hacer, PARA
+  QUÉ entrega (`deliverable_id`) y QUIÉNES trabajan el proyecto (líder + colaboradores), pero no
+  las unía: con un equipo de tres y treinta tareas, quién se encarga de cada una se coordinaba por
+  WhatsApp y el tablero mostraba el trabajo de todos como si fuera de nadie.
+  **El desplegable ofrece al líder y a sus colaboradores y no a las cuentas del panel**: una tarea
+  la hace quien lleva ESE proyecto, y ofrecer las cuarenta cuentas es cómo se termina con trabajo a
+  nombre de alguien de ventas que no lo va a mirar nunca (el mismo problema que `worksLeads()` vino
+  a resolver en la asignación de leads y `projectAssignees()` en el desplegable de Líder). Es otra
+  pregunta que `assignableTeam`: aquella es a quién se le puede DAR el proyecto, esta es quién ya
+  lo está trabajando. La regla vive en `projectTeam.js` —el líder gana si figura en los dos lados,
+  la lista va líder primero y colaboradores por nombre— y es la **MISMA** de la que salen los
+  «Pagos al equipo»: `teamPayRoleFor()` pasó a ser ese `projectTeamRoleFor()` y
+  `buildTeamPayRoster()` se arma sobre esa lista, porque quiénes trabajan un proyecto es una sola
+  pregunta y con dos copias una pantalla ofrecería a alguien que la otra no.
+  El servidor aplica la regla y no solo el desplegable (409 `NOT_IN_TEAM`): lo que la pantalla no
+  ofrece entra igual por la API, misma regla que `forProjectView()` en Entregables y que
+  `assignLead()` con el área comercial.
+  **A quien ya no está en el equipo se le puede QUITAR pero no volver a asignar**: si se le cambió
+  el líder al proyecto o se sacó a un colaborador, su tarea sigue diciendo que es suya —esconder
+  quién la estaba haciendo es perder el dato con el que hay que repartirla— y sale en el
+  desplegable marcada «ya no está en el equipo» para poder corregirla. Es el mismo reparto que los
+  pagos al equipo, y el mismo cuidado que `leaderOptions`: sin eso el desplegable diría «Sin
+  responsable» de una tarea que sí lo tiene.
+  El vacío es «todavía no se repartió» y no un responsable por defecto: el líder puesto de oficio
+  diría que alguien se hizo cargo de treinta tareas que nadie miró, el mismo daño con el signo
+  cambiado que hacía `leads.qualified` cuando se derivaba de la etapa. Y **sin equipo la celda dice
+  «Sin equipo» con su explicación** en vez de un desplegable vacío, por la misma razón que
+  `assignableNote`: una lista vacía se lee como una pantalla rota.
+  El nombre sale del **join** y no de una copia en la fila (al revés que `leads.assigned_to`): acá
+  no hay bot ni campo libre que pueda nombrar a alguien sin cuenta, así que una copia solo daría la
+  oportunidad de que la tarea diga «Kevin» mientras el panel dice «Lucía». La columna es
+  **ON DELETE SET NULL**: dar de baja a una persona no puede borrar el trabajo del proyecto.
+  En el **Kanban** el responsable se ve pero no se elige —se reparte en la tabla, que es donde se
+  ve el equipo entero de un vistazo—, con el círculo de `avatars.js` y el nombre SIEMPRE escrito al
+  lado: dos iniciales sobre un color no identifican a nadie. Y **al portal del cliente no viaja**
+  (`getTasksForClient()`): quién del equipo hace cada cosa es reparto interno, y el filtro va en el
+  servidor porque lo que no viaja no se puede filtrar después por error.
 - **Los seis estados de un proyecto viven en un solo sitio**: el catálogo en `src/projectStatus.js`
   (orden, clave de CSS y qué significa cada uno, con test) y la paleta en `src/style.css`, junto al
   sistema de píldoras del panel. Estaban escritos DOS veces —la lista y el mapa a clases en

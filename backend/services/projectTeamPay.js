@@ -1,3 +1,10 @@
+import {
+  PROJECT_TEAM_ROLES,
+  PROJECT_TEAM_ROLE_LABELS,
+  projectTeamMembers,
+  projectTeamRoleFor
+} from './projectTeam.js';
+
 /**
  * Cuánto se le paga a cada persona que TRABAJA un proyecto.
  *
@@ -12,8 +19,13 @@
  * Finanzas → Salarios, con su estado, su cuenta y sus comprobantes.
  */
 
-/** Los dos papeles del equipo de un proyecto, en el orden en que se leen. */
-export const TEAM_PAY_ROLES = ['lider', 'colaborador'];
+/**
+ * Los dos papeles del equipo de un proyecto, en el orden en que se leen.
+ * Salen de `projectTeam.js` y no escritos acá: quiénes forman el equipo es la
+ * misma pregunta que contesta el responsable de una tarea, y con dos listas
+ * una pantalla ofrecería un papel que la otra no conoce.
+ */
+export const TEAM_PAY_ROLES = PROJECT_TEAM_ROLES;
 
 /**
  * Cómo se nombra cada papel en pantalla.
@@ -26,29 +38,17 @@ export const TEAM_PAY_ROLES = ['lider', 'colaborador'];
  * resolver —pagarlo o quitarlo—.
  */
 export const TEAM_PAY_ROLE_LABELS = {
-  lider: 'Líder',
-  colaborador: 'Colaborador',
+  ...PROJECT_TEAM_ROLE_LABELS,
   externo: 'Ya no está en el equipo'
 };
 
 /**
  * El papel de una persona en el equipo de un proyecto, o `null` si no está.
- *
- * Se deriva del equipo actual y nunca se guarda: con el papel escrito en la
- * fila, cambiar de líder dejaría al anterior rotulado «Líder» para siempre y
- * la misma pantalla diría dos cosas distintas (misma razón que `is_locked` de
- * un hito y que el porcentaje de un pago de la planilla).
- *
- * El líder gana sobre colaborador: hay proyectos donde la misma persona figura
- * en los dos lados, y entonces es **una** fila con el papel más alto —como el
- * círculo del líder en la tabla de Proyectos, que no se repite.
+ * La regla —se deriva del equipo actual, nunca se guarda, y el líder gana
+ * sobre colaborador— vive en `projectTeam.js`: acá queda el nombre con el que
+ * la conoce este módulo.
  */
-export function teamPayRoleFor(userId, { leaderId = null, collaboratorIds = [] } = {}) {
-  const id = Number(userId);
-  if (!Number.isFinite(id)) return null;
-  if (Number(leaderId) === id) return 'lider';
-  return collaboratorIds.some((candidate) => Number(candidate) === id) ? 'colaborador' : null;
-}
+export const teamPayRoleFor = projectTeamRoleFor;
 
 /**
  * Normaliza el monto que llega de la pantalla.
@@ -98,31 +98,26 @@ export function normalizeTeamPayNotes(value) {
  */
 export function buildTeamPayRoster({ leader = null, collaborators = [], rows = [] } = {}) {
   const amounts = new Map(rows.map((row) => [Number(row.user_id), row]));
-  const used = new Set();
 
-  const entry = (person, role) => {
-    const id = Number(person.id);
-    used.add(id);
-    const row = amounts.get(id) || null;
+  // Quiénes son el equipo y en qué orden lo contesta `projectTeam.js`: es la
+  // misma lista que ofrece el responsable de una tarea.
+  const equipo = projectTeamMembers({ leader, collaborators });
+  const used = new Set(equipo.map((member) => member.id));
+
+  const members = equipo.map((member) => {
+    const row = amounts.get(member.id) || null;
     return {
-      user_id: id,
-      name: person.name,
-      avatar_url: person.avatar_url || null,
-      role,
-      role_label: TEAM_PAY_ROLE_LABELS[role],
+      user_id: member.id,
+      name: member.name,
+      avatar_url: member.avatar_url,
+      role: member.role,
+      role_label: TEAM_PAY_ROLE_LABELS[member.role],
       amount: row ? Number(row.amount) : null,
       notes: row?.notes || null,
       updated_at: row?.updated_at || null,
       updated_by_name: row?.updated_by_name || null
     };
-  };
-
-  const members = [];
-  if (leader) members.push(entry(leader, 'lider'));
-  for (const collaborator of [...collaborators].sort((a, b) => String(a.name).localeCompare(String(b.name)))) {
-    if (used.has(Number(collaborator.id))) continue; // el líder que además figura como colaborador no se repite
-    members.push(entry(collaborator, 'colaborador'));
-  }
+  });
 
   for (const row of rows) {
     const id = Number(row.user_id);

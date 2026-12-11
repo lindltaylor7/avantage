@@ -815,7 +815,9 @@ app.get('/api/portal/projects/:id', requireClientAuth, async (req, res) => {
     if (!project) return;
 
     const [tasks, updates, payments] = await Promise.all([
-      taskService.getTasksByProject(project.id),
+      // Sin el responsable: quién del equipo hace cada tarea es reparto
+      // interno y no viaja al portal del cliente.
+      taskService.getTasksForClient(project.id),
       projectUpdateService.getUpdatesByProject(project.id),
       financeLedgerService.listScheduleByLead(project.lead_id)
     ]);
@@ -6535,6 +6537,33 @@ app.patch('/api/tasks/:id/deliverable', requireAuth, requirePermission('projects
   } catch (error) {
     console.error('❌ Error al mover la tarea de entregable:', error);
     res.status(400).json({ error: error.message || 'Error al mover la tarea.' });
+  }
+});
+
+/**
+ * Pone (o quita, con `assigneeUserId: null`) el responsable de una tarea.
+ *
+ * Va aparte del alta y del cambio de estado por lo mismo que la píldora de
+ * estado del Libro Diario va aparte de su formulario: reenviar la tarea entera
+ * para cambiar una persona reescribe de paso campos que nadie tocó.
+ *
+ * La regla —tiene que ser alguien del equipo del proyecto— la aplica
+ * `taskService`, no el desplegable: lo que la pantalla no ofrece entra igual
+ * por la API.
+ */
+app.patch('/api/tasks/:id/assignee', requireAuth, requirePermission('projects.view'), async (req, res) => {
+  try {
+    const existing = await taskService.getTaskById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Tarea no encontrada.' });
+    if (!await guardProjectManageable(existing.project_id, res)) return;
+
+    const task = await taskService.setTaskAssignee(req.params.id, req.body?.assigneeUserId ?? null);
+    res.json({ task });
+  } catch (error) {
+    if (error.code === 'INVALID_ASSIGNEE') return res.status(400).json({ error: error.message });
+    if (error.code === 'NOT_IN_TEAM') return res.status(409).json({ error: error.message, code: error.code });
+    console.error('❌ Error al asignar el responsable de la tarea:', error);
+    res.status(500).json({ error: 'Error al asignar el responsable de la tarea.', details: error.message });
   }
 });
 

@@ -421,13 +421,14 @@
                 <th class="tt-col-task">Tarea</th>
                 <th class="tt-col-status">Estado</th>
                 <th class="tt-col-deliverable">Entregable</th>
+                <th class="tt-col-assignee">Responsable</th>
                 <th class="tt-col-actions"><span class="tt-sr-only">Acciones</span></th>
               </tr>
             </thead>
 
             <tbody v-for="group in tasksByDeliverable" :key="group.key" class="tt-group">
               <tr class="tt-group-row">
-                <td :colspan="4">
+                <td :colspan="5">
                   <button
                     type="button"
                     class="tt-group-head"
@@ -506,6 +507,34 @@
                   <span v-else class="tt-muted">—</span>
                 </td>
 
+                <!--
+                  Quién hace esta tarea. Las opciones son el EQUIPO del
+                  proyecto —el líder y sus colaboradores— y no las cuentas del
+                  panel: una tarea la hace quien lleva este proyecto, y
+                  ofrecerlas todas es cómo se termina con una tarea a nombre de
+                  alguien que no la va a mirar nunca. El servidor aplica la
+                  misma regla: lo que acá no se ofrece entra igual por la API.
+                -->
+                <td class="tt-cell-assignee" data-label="Responsable">
+                  <select
+                    v-if="assigneeOptions(task).length > 0"
+                    class="task-deliverable-select"
+                    :class="{ 'is-loose': !task.assignee_user_id }"
+                    :value="task.assignee_user_id || ''"
+                    :disabled="isLocked"
+                    :title="task.assignee_name ? `Responsable: ${task.assignee_name}` : 'Esta tarea todavía no tiene responsable'"
+                    @change="assignTask(task, $event.target.value)"
+                  >
+                    <option value="">👤 Sin responsable</option>
+                    <option v-for="member in assigneeOptions(task)" :key="member.id" :value="member.id">
+                      {{ member.name }}{{ member.role === 'externo' ? ' · ya no está en el equipo' : '' }}
+                    </option>
+                  </select>
+                  <!-- Sin equipo el desplegable quedaría vacío y parecería
+                       roto: se dice qué falta hacer para poder repartir. -->
+                  <span v-else class="tt-muted" :title="emptyTeamNote">Sin equipo</span>
+                </td>
+
                 <td class="tt-cell-actions" data-label="">
                   <button v-if="!isLocked" type="button" class="tt-delete" title="Eliminar tarea" @click="removeTask(task)">✕</button>
                 </td>
@@ -519,7 +548,7 @@
                 entra con una plantilla y donde se elige otro entregable.
               -->
               <tr v-if="!isLocked" v-show="!isTaskGroupCollapsed(group)" class="tt-add-row">
-                <td :colspan="4">
+                <td :colspan="5">
                   <form class="tt-add" @submit.prevent="addTaskToGroup(group)">
                     <span class="tt-add-plus" aria-hidden="true">＋</span>
                     <input
@@ -605,6 +634,21 @@
                   <option value="">📄 Sin entregable</option>
                   <option v-for="item in deliverables" :key="item.id" :value="item.id">📦 {{ item.title }}</option>
                 </select>
+
+                <!-- Quién la hace, de solo lectura: se reparte en la tabla,
+                     que es donde se ve el equipo entero de un vistazo. Acá se
+                     muestra igual porque un responsable que solo existe en una
+                     de las dos vistas es un dato escondido. -->
+                <span
+                  v-if="task.assignee_name"
+                  class="task-assignee"
+                  :title="`Responsable: ${task.assignee_name}`"
+                >
+                  <span class="task-assignee-dot" :style="{ background: avatarColor(task.assignee_name) }">
+                    {{ initials(task.assignee_name) }}
+                  </span>
+                  {{ task.assignee_name }}
+                </span>
               </div>
 
               <div v-if="(tasksByColumn[col.key] || []).length === 0" class="kanban-empty">
@@ -792,6 +836,8 @@ import { projectStatusClass, projectStatusHint } from '../projectStatus.js';
 const openEditModal = inject('openProjectEditModal', null);
 const projectsVersion = inject('projectsVersion', null);
 import { projectAssignees, projectAssigneesIsFallback } from '../data/projectRoles.js';
+import { projectTeamMembers } from '../projectTeam.js';
+import { avatarColor, initials } from '../avatars.js';
 
 const props = defineProps({ id: { type: String, required: true } });
 
@@ -1087,6 +1133,48 @@ const availableCollaborators = computed(() => {
   return assignableTeam.value.filter(member => !collaboratorIds.has(member.id));
 });
 
+/* ------------------------------ Responsable de cada tarea ---------------- */
+
+/**
+ * El equipo del proyecto: el líder y sus colaboradores, en ese orden.
+ *
+ * Es la lista que se ofrece como responsable de una tarea, y sale de
+ * `projectTeam.js` —el espejo de la regla del servidor— y no de
+ * `assignableTeam`, que es otra pregunta: aquella es a quién se le puede DAR
+ * el proyecto (todo el equipo operativo del panel) y esta es quién ya lo está
+ * trabajando. Repartir una tarea entre cuarenta cuentas es cómo se termina con
+ * trabajo a nombre de alguien que no abre este proyecto nunca.
+ */
+const projectTeam = computed(() => projectTeamMembers({
+  leader: project.value?.leader_id
+    ? { id: project.value.leader_id, name: project.value.leader_name }
+    : null,
+  collaborators: project.value?.collaborators || []
+}));
+
+/**
+ * Las opciones de UNA tarea: el equipo, más su responsable actual cuando ya no
+ * está en el equipo.
+ *
+ * Sin eso, cambiarle el líder al proyecto dejaría el desplegable en «Sin
+ * responsable» diciendo que la tarea no tiene dueño cuando sí lo tiene — el
+ * mismo cuidado que `leaderOptions`. Sale marcado para poder corregirlo; el
+ * servidor acepta quitarlo pero no volver a ponerlo (409).
+ */
+function assigneeOptions(task) {
+  const equipo = projectTeam.value;
+  const actual = Number(task.assignee_user_id) || null;
+  if (!actual || equipo.some((member) => member.id === actual)) return equipo;
+  return [
+    ...equipo,
+    { id: actual, name: task.assignee_name || `Cuenta #${actual}`, role: 'externo', role_label: 'Ya no está en el equipo' }
+  ];
+}
+
+/** Por qué la lista está vacía y qué hacer: un desplegable sin opciones parece roto. */
+const emptyTeamNote = 'Este proyecto todavía no tiene líder ni colaboradores: '
+  + 'asígnalos arriba, en «Equipo del Proyecto», para poder repartir las tareas.';
+
 /**
  * Por qué la lista tiene a quien tiene. Las tres respuestas son distintas y se
  * arreglan distinto: un empresarial ofrece a todos, un académico ofrece al
@@ -1332,6 +1420,40 @@ async function moveTaskToDeliverable(task, deliverableId) {
   } catch (err) {
     task.deliverable_id = previous;
     alert('No se pudo mover la tarea: ' + err.message);
+  }
+}
+
+/**
+ * Pone o quita el responsable de una tarea.
+ *
+ * Se escribe la fila en memoria y no se recarga la lista: recargarla
+ * devolvería el tablero al principio y perdería el grupo que esté plegado.
+ * El avance del entregable no cambia —quién la hace no mueve el porcentaje—,
+ * así que tampoco hay que volver a pedir el plan.
+ */
+async function assignTask(task, userId) {
+  const previousId = task.assignee_user_id;
+  const previousName = task.assignee_name;
+  const assigneeUserId = userId ? Number(userId) : null;
+
+  task.assignee_user_id = assigneeUserId;
+  task.assignee_name = assigneeUserId
+    ? (projectTeam.value.find((member) => member.id === assigneeUserId)?.name || previousName)
+    : null;
+
+  try {
+    const response = await apiFetch(`/api/tasks/${task.id}/assignee`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assigneeUserId })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo asignar el responsable.');
+    Object.assign(task, data.task);
+  } catch (err) {
+    task.assignee_user_id = previousId;
+    task.assignee_name = previousName;
+    alert('No se pudo asignar el responsable: ' + err.message);
   }
 }
 
@@ -1890,15 +2012,16 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
  */
 .tasks-table {
   width: 100%;
-  min-width: 640px;
+  min-width: 760px;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 0.82rem;
 }
 
-.tt-col-task { width: 52%; }
-.tt-col-status { width: 18%; }
-.tt-col-deliverable { width: 24%; }
+.tt-col-task { width: 42%; }
+.tt-col-status { width: 15%; }
+.tt-col-deliverable { width: 20%; }
+.tt-col-assignee { width: 17%; }
 .tt-col-actions { width: 6%; }
 
 .tt-sr-only {
@@ -2762,6 +2885,12 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
 .add-task-deliverable { flex: 0 1 220px; border-radius: 10px; }
 
 /* El entregable de la tarea, dentro de su tarjeta del tablero. */
+/*
+ * El desplegable del entregable y el del responsable son el mismo control
+ * —un dato de la tarea que se elige en línea— y comparten el estilo en vez de
+ * tener una copia cada uno: con dos reglas, corregir una deja la otra
+ * distinta en la misma fila.
+ */
 .task-deliverable-select {
   flex: 1 1 100%;
   padding: 0.2rem 0.4rem;
@@ -2775,6 +2904,39 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
 }
 
 .task-deliverable-select.is-loose { color: var(--text-muted); border-style: dashed; }
+
+/*
+ * El responsable en la tarjeta del Kanban: de solo lectura, con el círculo de
+ * `avatars.js` —la misma persona se ve del mismo color en toda la app— y el
+ * nombre SIEMPRE escrito al lado: dos iniciales sobre un color no identifican
+ * a nadie para quien no conozca la paleta de memoria.
+ */
+.task-assignee {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  margin-top: 0.35rem;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-assignee-dot {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  color: #FFFFFF;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
 
 @media (max-width: 820px) {
   .deliverable-form { grid-template-columns: 1fr; }
