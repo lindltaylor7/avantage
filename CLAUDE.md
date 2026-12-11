@@ -416,6 +416,15 @@ antes de tocar el arranque de producción.
   proyecto** y no todo: las tareas, los entregables y la línea de tiempo no los toca ese modal.
   Borrar el proyecto abierto **navega de vuelta a la lista**, o la ficha quedaría pidiéndole al
   servidor algo que ya no existe y mostrando su propio error.
+  **Y la ficha se recarga con un `watch` sobre el id, no con `onMounted`.** Con la lista a
+  pantalla completa cada ficha era un montaje nuevo y `onMounted` alcanzaba; en maestro-detalle se
+  navega de `/admin/projects/7` a `/admin/projects/12` sin salir de la misma ruta y Vue Router
+  **reutiliza la instancia** —solo cambia el parámetro—, así que `onMounted` no se vuelve a
+  disparar. El resultado era el peor posible: la columna marcaba un proyecto y la ficha mostraba
+  otro, y lo que se veía parecía el proyecto elegido (reporte del 10/12/2026). Lo que es de ESE
+  proyecto se reinicia antes de traer el siguiente, y el filtro por entregable es el que más
+  importa: guarda el id de un entregable del proyecto anterior y, arrastrado al nuevo, deja el
+  tablero de tareas vacío sin decir por qué.
 - **Una función que la plantilla llama y el script no define NO rompe la compilación**
   (`projectViewBindings.test.js`). Vue resuelve esos nombres al dibujar, así que `npm run build`
   pasa igual y lo que falla es el primer render: el `v-for` entero aborta y la pantalla queda con
@@ -450,6 +459,14 @@ antes de tocar el arranque de producción.
   `--status-fill-*` de la paleta de estados del módulo y no una segunda paleta para la misma idea:
   el gris claro de «todavía no empezó», el ámbar de «en marcha» y el verde de «terminado» ya están
   validados ahí.
+  Al pie de cada grupo hay un **alta rápida**: la tarea nace ya colgada del entregable de ESE
+  grupo, que es el dato que más se olvida cargar cuando se escribe en el formulario de arriba y
+  después hay que corregir fila por fila. El formulario grande se queda —es por donde se entra con
+  una plantilla y donde se elige otro entregable—, y el texto a medio escribir se guarda **por
+  grupo** y no en un campo compartido: con uno solo, lo tecleado en «Capítulo 2» aparecería en
+  todos los demás y se perdería al bajar a cargar una en «Capítulo 3». El campo se ve como texto
+  suelto hasta que se lo enfoca, porque una caja con borde repetida al pie de cada grupo compite
+  con las tareas de verdad, que son lo que hay que leer.
 - **Los seis estados de un proyecto viven en un solo sitio**: el catálogo en `src/projectStatus.js`
   (orden, clave de CSS y qué significa cada uno, con test) y la paleta en `src/style.css`, junto al
   sistema de píldoras del panel. Estaban escritos DOS veces —la lista y el mapa a clases en
@@ -1571,6 +1588,34 @@ antes de tocar el arranque de producción.
   mensajes **no tumba el libro** — el gasto y las ventas son lo que ese archivo tiene que entregar
   sí o sí, y la conversación es una capa encima (misma regla que los eventos de Google en el
   calendario de Entregables).
+- **El lead que llegó por formulario se resalta en los dos tableros**
+  (`isFormLead()` en `backend/services/leadOrigin.js`, su espejo `cameFromForm()` en
+  `src/leadOrigin.js` y un test que los compara caso por caso; el tinte vive en `src/style.css`).
+  Al contacto que escribe por WhatsApp lo atiende el bot en el acto; al que llenó un formulario
+  —que es la MAYORÍA de lo que entra por anuncios— no lo atiende nadie hasta que una persona entre
+  a mirar el tablero. Esa es la tarjeta que se enfría sola, y por eso es la que se pinta.
+  La regla del backend se **define COMO el canal de `leadOrigin()`** y no con una lista de
+  columnas: así reconoce sola la cuarta plataforma con formulario que se agregue, sin nombrar
+  ninguna. El espejo del navegador sí tiene que enumerar —la tarjeta no puede cargarse el módulo
+  de origen entero para contestar un sí o un no dos mil veces— y por eso existe el test: el fallo
+  sería silencioso, el tablero dejaría de resaltar un formulario que el resto del sistema sí
+  cuenta como tal. Hoy son el instantáneo de Meta, el de TikTok y el evaluador público, más el
+  rescate de las fichas anteriores a las columnas de atribución, que llevan el marcador del envío
+  solo en las notas: ese rescate va en una función aparte y **no dentro de `leadOrigin()`**, donde
+  cambiaría de qué plataforma se considera que salió un lead y de eso cuelga cómo se reparte el
+  presupuesto.
+  **El clic en un anuncio que abre WhatsApp NO se marca**, aunque venga del mismo anuncio: esa
+  persona escribió y el bot la está atendiendo. Marcar los dos igual devuelve el tablero a donde
+  estaba —media columna resaltada y ninguna prioridad—, que es la razón de que la marca exista.
+  El tinte está medido contra una tarjeta normal (ΔE 10.4 en claro, 12.9 en oscuro, y se sostiene
+  simulando deuteranopía y protanopía), y **el color nunca va solo**: la tarjeta lleva además el
+  📋 con su explicación, porque un fondo apenas distinto no dice QUÉ tiene de distinto. El borde
+  izquierdo de color —el canal— se conserva: son dos datos distintos (de dónde salió y si hay que
+  atenderlo primero) y pisarlo perdería el primero, así que el resalte usa el fondo y el borde de
+  la vuelta completa, que estaban libres. Vive en `src/style.css` y no en el `<style scoped>` de
+  cada tablero porque los dos dibujan la MISMA tarjeta, y lleva el prefijo `.admin-layout` —al
+  revés que los botones compartidos— porque necesita GANARLE al `.kanban-lead-card` de la vista,
+  que con su atributo de scope tiene la misma especificidad.
 - La **calificación comercial** es un dato propio en TRES estados (`leads.qualified`, vacío por
   defecto; `PATCH /api/leads/:id/qualified`, `LeadQualification.vue` en la ficha de los dos
   tableros). Antes se **derivaba** de que el lead hubiera salido de `nuevo`, con lo que decía "Sí"

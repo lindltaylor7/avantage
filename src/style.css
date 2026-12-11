@@ -801,6 +801,76 @@ p.section-subheading {
 :root[data-theme="dark"] .pill-info { color: #AEB89E; }
 
 /* ---------------------------------------------------------------------------
+   Lead que llegó por FORMULARIO — se resalta en los dos tableros.
+
+   Al contacto que escribe por WhatsApp lo atiende el bot en el acto; al que
+   llenó un formulario —que es la mayoría de lo que entra por anuncios— no lo
+   atiende nadie hasta que una persona entre a mirar el tablero. Esa es la
+   tarjeta que se enfría sola, y por eso es la que se pinta.
+
+   Vive acá y no en el `<style scoped>` de cada tablero porque los dos dibujan
+   la MISMA tarjeta: copiada, ajustar el tinte en uno deja el otro con el de
+   antes. Lleva el prefijo `.admin-layout` a propósito, al revés que los
+   botones compartidos: necesita GANARLE al `.kanban-lead-card` de la vista,
+   que con su atributo de scope tiene la misma especificidad y podría quedar
+   después en el orden del CSS.
+
+   El tinte está medido contra una tarjeta normal: ΔE 10.4 en claro y 12.9 en
+   oscuro, y se sostiene simulando deuteranopía y protanopía (10.6 y 12.6). Y
+   el color NUNCA va solo — la tarjeta lleva además el 📋 con su explicación,
+   porque un fondo apenas distinto no dice QUÉ tiene de distinto.
+
+   El borde izquierdo de color (el canal: WhatsApp, Facebook, Instagram) se
+   conserva: son dos datos distintos —de dónde salió y si hay que atenderlo
+   primero— y pisarlo perdería el primero. Por eso el resalte usa el fondo y el
+   borde de la vuelta completa, que estaban libres.
+--------------------------------------------------------------------------- */
+:root {
+  --lead-form-tint: #FBEDDF;
+  --lead-form-hover: #F6E2CD;
+  --lead-form-edge: #C9701F;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --lead-form-tint: #2A1E14;
+    --lead-form-hover: #3A2A1B;
+    --lead-form-edge: #E08A3C;
+  }
+}
+
+:root[data-theme="dark"] {
+  --lead-form-tint: #2A1E14;
+  --lead-form-hover: #3A2A1B;
+  --lead-form-edge: #E08A3C;
+}
+
+.admin-layout .kanban-lead-card.is-from-form {
+  background: var(--lead-form-tint);
+  border-color: var(--lead-form-edge);
+}
+
+/* El hover de la tarjeta cambia el borde, y con la misma especificidad que
+   esta regla el resultado dependería del orden del CSS. Se declara explícito:
+   el borde se queda en su color y el hover lo siguen diciendo el realce y el
+   desplazamiento, que la tarjeta ya hace. */
+.admin-layout .kanban-lead-card.is-from-form:hover {
+  background: var(--lead-form-hover);
+  border-color: var(--lead-form-edge);
+}
+
+/* En la tabla del Setter Funnel el resalte es la fila entera, que es el
+   equivalente de la tarjeta. El tinte se pone en las CELDAS y no en el `<tr>`
+   porque el fondo de una fila de tabla lo tapa el de sus celdas en cuanto
+   alguna tenga uno propio. */
+.admin-layout .sf-row.is-from-form > td { background: var(--lead-form-tint); }
+
+/* Y el hover se vuelve a declarar encima: sin esto, la fila resaltada sería la
+   única de la tabla que no responde al mouse, que se lee como que está
+   deshabilitada. */
+.admin-layout .sf-row.is-from-form:hover > td { background: var(--lead-form-hover); }
+
+/* ---------------------------------------------------------------------------
    Estado de un PROYECTO — un solo sistema para el tablero (`ProjectsView`) y
    la ficha (`ProjectDetailView`).
 

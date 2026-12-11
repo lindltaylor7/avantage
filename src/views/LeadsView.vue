@@ -240,7 +240,12 @@
               v-for="lead in paginatedLeadsByColumn[col.key]"
               :key="lead.id"
               class="kanban-lead-card"
-              :class="{ 'is-being-dragged': draggedLead?.id === lead.id }"
+              :class="{
+                'is-being-dragged': draggedLead?.id === lead.id,
+                /* Llegó por formulario: al de WhatsApp lo atiende el bot, a
+                   este no lo atiende nadie hasta que alguien entre a mirar. */
+                'is-from-form': cameFromForm(lead)
+              }"
               draggable="true"
               @dragstart="onDragStart(lead)"
               @dragend="onDragEnd"
@@ -251,7 +256,11 @@
                    panel de detalle. Así entran cinco de un vistazo en la
                    columna, que es como se trabaja el tablero. -->
               <h4 class="card-lead-name" :title="getLeadFullName(lead)">
-                <span v-if="cameFromForm(lead)" class="card-form-mark" title="Llegó por formulario de Meta">📋</span>
+                <span
+                  v-if="cameFromForm(lead)"
+                  class="card-form-mark"
+                  title="Llegó por formulario y nadie lo atendió todavía: el bot no le escribe. Atenderlo primero."
+                >📋</span>
                 <!-- Pasaron 24 h y nadie le contestó. Va como marca en el
                      renglón del nombre y no como una línea propia: la tarjeta
                      tiene alto fijo y una línea más deja de entrar. -->

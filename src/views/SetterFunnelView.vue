@@ -397,6 +397,9 @@
               class="kanban-lead-card"
               :class="{
                 'is-being-dragged': draggedLead?.id === lead.id,
+                /* Llegó por formulario: al de WhatsApp lo atiende el bot, a
+                   este no lo atiende nadie hasta que alguien entre a mirar. */
+                'is-from-form': cameFromForm(lead),
                 'channel-whatsapp-border': getLeadChannelInfo(lead).type === 'whatsapp',
                 'channel-fb-border': getLeadChannelInfo(lead).type === 'facebook',
                 'channel-ig-border': getLeadChannelInfo(lead).type === 'instagram'
@@ -414,7 +417,11 @@
                    tablero. El borde de color se conserva porque no ocupa
                    espacio y es como el setter distingue el canal de origen. -->
               <h4 class="card-lead-name" :title="getLeadFullName(lead)">
-                <span v-if="cameFromForm(lead)" class="card-form-mark" title="Llegó por formulario de Meta">📋</span>
+                <span
+                  v-if="cameFromForm(lead)"
+                  class="card-form-mark"
+                  title="Llegó por formulario y nadie lo atendió todavía: el bot no le escribe. Atenderlo primero."
+                >📋</span>
                 <!-- Pasaron 24 h y nadie le contestó. Va como marca en el
                      renglón del nombre y no como una línea propia: la tarjeta
                      tiene alto fijo y una línea más deja de entrar. -->
@@ -617,6 +624,10 @@
               :key="row.lead.id"
               class="sf-row"
               :class="{
+                /* El mismo resalte que en el tablero: la tabla es la otra
+                   mitad del mismo trabajo y el lead de formulario tiene que
+                   saltar a la vista en las dos. */
+                'is-from-form': cameFromForm(row.lead),
                 'channel-whatsapp-border': row.channel.type === 'whatsapp',
                 'channel-fb-border': row.channel.type === 'facebook',
                 'channel-ig-border': row.channel.type === 'instagram'
@@ -625,7 +636,11 @@
             >
               <td data-label="Lead">
                 <span class="sf-name">
-                  <span v-if="cameFromForm(row.lead)" class="card-form-mark" title="Llegó por formulario de Meta">📋</span>
+                  <span
+                    v-if="cameFromForm(row.lead)"
+                    class="card-form-mark"
+                    title="Llegó por formulario y nadie lo atendió todavía: el bot no le escribe. Atenderlo primero."
+                  >📋</span>
                   {{ getLeadFullName(row.lead) }}
                 </span>
                 <span class="sf-sub">#{{ row.lead.id }} · {{ row.channel.icon }} {{ row.channel.label }}</span>

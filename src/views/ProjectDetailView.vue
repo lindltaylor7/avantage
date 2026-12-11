@@ -455,7 +455,12 @@
                 </td>
               </tr>
 
-              <tr v-for="task in group.items" v-show="!isTaskGroupCollapsed(group)" :key="task.id" class="tt-row">
+              <tr
+                v-for="task in group.items"
+                v-show="!isTaskGroupCollapsed(group)"
+                :key="task.id"
+                class="tt-row"
+              >
                 <td class="tt-cell-task" data-label="Tarea">
                   <span class="tt-rail" aria-hidden="true"></span>
                   <label class="tt-check">
@@ -503,6 +508,39 @@
 
                 <td class="tt-cell-actions" data-label="">
                   <button v-if="!isLocked" type="button" class="tt-delete" title="Eliminar tarea" @click="removeTask(task)">✕</button>
+                </td>
+              </tr>
+
+              <!--
+                Alta rápida, al pie de SU grupo. La tarea nace ya colgada del
+                entregable del grupo, que es el dato que más se olvida cargar
+                cuando se escribe arriba y después hay que corregir fila por
+                fila. El formulario grande de arriba se queda: es por donde se
+                entra con una plantilla y donde se elige otro entregable.
+              -->
+              <tr v-if="!isLocked" v-show="!isTaskGroupCollapsed(group)" class="tt-add-row">
+                <td :colspan="4">
+                  <form class="tt-add" @submit.prevent="addTaskToGroup(group)">
+                    <span class="tt-add-plus" aria-hidden="true">＋</span>
+                    <input
+                      v-model="quickTask[group.key]"
+                      type="text"
+                      class="tt-add-input"
+                      :placeholder="`Agregar tarea en ${group.label}…`"
+                      :aria-label="`Agregar una tarea en ${group.label}`"
+                      :disabled="quickTaskSaving === group.key"
+                      @keydown.esc="quickTask[group.key] = ''"
+                    />
+                    <!-- El botón solo aparece con algo escrito: vacío sería un
+                         control que no hace nada repetido en cada grupo. Enter
+                         también crea, que es como se cargan cinco seguidas. -->
+                    <button
+                      v-if="(quickTask[group.key] || '').trim()"
+                      type="submit"
+                      class="tt-add-btn"
+                      :disabled="quickTaskSaving === group.key"
+                    >{{ quickTaskSaving === group.key ? 'Agregando…' : 'Agregar' }}</button>
+                  </form>
                 </td>
               </tr>
             </tbody>
@@ -1523,6 +1561,59 @@ async function addTask() {
   }
 }
 
+/*
+ * Lo que se está escribiendo en el alta rápida de cada grupo, y cuál se está
+ * guardando.
+ *
+ * Es un mapa por grupo y no un solo campo compartido: con uno solo, escribir
+ * en un grupo haría aparecer el texto en todos los demás, y la tarea que se
+ * empezó a escribir en "Capítulo 2" se perdería al bajar a cargar una en
+ * "Capítulo 3".
+ */
+const quickTask = reactive({});
+const quickTaskSaving = ref(null);
+
+/**
+ * Crea una tarea desde el pie de un grupo, ya colgada de SU entregable.
+ *
+ * Reusa el mismo endpoint que el formulario de arriba; lo único que cambia es
+ * de dónde sale el entregable — del grupo y no de un desplegable que hay que
+ * acordarse de elegir, que es el dato que más se termina corrigiendo después
+ * fila por fila.
+ *
+ * El campo se vacía solo al guardar bien y el foco se queda donde está: las
+ * tareas de una entrega se cargan de a cinco seguidas.
+ */
+async function addTaskToGroup(group) {
+  if (isLocked.value) return;
+  const title = String(quickTask[group.key] || '').trim();
+  if (!title || quickTaskSaving.value) return;
+
+  // El grupo de las sueltas no tiene entregable; los demás llevan su id en la
+  // clave (`d12`), que es de donde sale sin tener que arrastrar el objeto.
+  const deliverableId = group.key === 'sueltas' ? null : Number(group.key.slice(1));
+
+  quickTaskSaving.value = group.key;
+  try {
+    const response = await apiFetch(`/api/projects/${props.id}/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, deliverableId })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al crear la tarea.');
+    tasks.value.push(data.task);
+    quickTask[group.key] = '';
+    // El avance del entregable lo calcula el servidor: hay que volver a pedirlo
+    // o la cabecera del grupo seguiría diciendo el porcentaje de antes.
+    if (data.task.deliverable_id) await fetchDeliverables();
+  } catch (err) {
+    alert('No se pudo agregar la tarea: ' + err.message);
+  } finally {
+    quickTaskSaving.value = null;
+  }
+}
+
 async function removeTask(task) {
   const previousTasks = tasks.value;
   tasks.value = tasks.value.filter(t => t.id !== task.id);
@@ -1682,6 +1773,34 @@ async function deleteTemplate(template) {
 }
 
 onMounted(() => {
+  loadAll();
+});
+
+/*
+ * Pasar de un proyecto a otro desde la columna de la izquierda tiene que
+ * recargar la ficha.
+ *
+ * Antes no hacía falta: se entraba desde una lista a pantalla completa, así que
+ * cada ficha era un montaje nuevo y `onMounted` alcanzaba. Con el maestro-
+ * detalle se navega de `/admin/projects/7` a `/admin/projects/12` sin salir de
+ * la misma ruta, y Vue Router **reutiliza la instancia** —solo cambia el
+ * parámetro—, con lo que `onMounted` no se vuelve a disparar y la ficha se
+ * queda mostrando el proyecto anterior mientras la lista marca el nuevo. Dos
+ * pantallas diciendo cosas distintas sobre la misma persona es el peor
+ * resultado posible: lo que se ve parece el proyecto elegido.
+ *
+ * Lo que es de ESTE proyecto se reinicia antes de traer el siguiente. El filtro
+ * por entregable es el que más importa: guarda el id de un entregable del
+ * proyecto anterior, y arrastrado al nuevo deja el tablero de tareas vacío sin
+ * decir por qué.
+ */
+watch(() => props.id, () => {
+  deliverableFilter.value = 'all';
+  newTaskTitle.value = '';
+  newTaskDeliverableId.value = '';
+  draggedTask.value = null;
+  hoveredColumn.value = null;
+  loadError.value = '';
   loadAll();
 });
 
@@ -1985,6 +2104,67 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
 .tt-delete:focus-visible { opacity: 1; }
 .tt-delete:hover { color: var(--accent-rose); border-color: var(--border-color); }
 
+/* --- Alta rápida al pie del grupo ---------------------------------------- */
+
+.tt-add-row td {
+  padding: 0;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.tt-add {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem 0.2rem 1rem;
+}
+
+.tt-add-plus { color: var(--text-muted); font-size: 0.85rem; flex: 0 0 auto; }
+
+/*
+ * El campo se ve como texto suelto hasta que se lo usa: una caja con borde
+ * repetida al pie de cada grupo compite con las tareas de verdad, que es lo
+ * que hay que leer. Al enfocarlo aparece el borde, que es cuando importa saber
+ * dónde empieza y termina.
+ */
+.tt-add-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-main);
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+}
+
+.tt-add-input::placeholder { color: var(--text-muted); }
+.tt-add-input:hover:not(:disabled) { border-color: var(--border-color); }
+
+.tt-add-input:focus {
+  outline: none;
+  border-color: var(--border-glow);
+  background: var(--surface-1);
+}
+
+.tt-add-input:disabled { opacity: 0.6; cursor: wait; }
+
+.tt-add-btn {
+  flex: 0 0 auto;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid rgba(111, 129, 37, 0.35);
+  border-radius: var(--radius-sm);
+  background: rgba(111, 129, 37, 0.14);
+  color: var(--on-tint-strong);
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tt-add-btn:disabled { opacity: 0.6; cursor: wait; }
+
 .tt-empty {
   padding: 2rem 1rem;
   text-align: center;
@@ -2051,6 +2231,11 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
   }
 
   .tt-delete { opacity: 1; }
+
+  /* La fila de alta NO se vuelve tarjeta: es un formulario, no un dato. */
+  .tt-add-row td { display: block; padding: 0; }
+  .tt-add { padding: 0.4rem 0.2rem; }
+  .tt-add-input { border-color: var(--border-color); }
 }
 
 /* --- Cabecera ------------------------------------------------------------ */

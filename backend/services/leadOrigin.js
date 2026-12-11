@@ -428,6 +428,44 @@ export function onlyGreeted(lead = {}, { genericName = null } = {}) {
     && !hasScore;
 }
 
+/**
+ * ¿Este lead llegó llenando un formulario?
+ *
+ * Se define COMO el canal de `leadOrigin()` y no con una lista de columnas
+ * propia, que es lo que la vuelve imposible de desincronizar: el día que se
+ * agregue una cuarta plataforma con formulario, esta función la reconoce sin
+ * tocarla. Hoy son tres —el instantáneo de Meta, el de TikTok y el evaluador
+ * público de la web— y ninguna está nombrada acá.
+ *
+ * Su espejo para el navegador es `cameFromForm()` en `src/leadOrigin.js`, que
+ * sí tiene que enumerar los casos porque la tarjeta del tablero no puede
+ * cargarse el módulo entero; un test los compara caso por caso
+ * (`backend/services/__tests__/formLeadMark.test.js`).
+ */
+export function isFormLead(lead) {
+  if (leadOrigin(lead || {}).channel === CHANNELS.form) return true;
+  return hasLegacyFormMarker(lead);
+}
+
+/**
+ * El rescate de las fichas anteriores a las columnas de atribución.
+ *
+ * `persistMetaLead()` y `persistTikTokLead()` escriben SIEMPRE un marcador en
+ * las notas —es lo que hace que la conciliación reconozca un envío como ya
+ * visto— y durante un tiempo ese marcador fue el único rastro: las columnas
+ * `meta_leadgen_id` / `tiktok_lead_id` son posteriores. Esas fichas vinieron de
+ * un formulario igual, y `leadOrigin()` no las ve porque mira columnas.
+ *
+ * Va aparte y con nombre propio en vez de mezclarse dentro de `leadOrigin()`:
+ * ahí cambiaría de qué plataforma se considera que salió un lead, y de eso
+ * cuelga cómo se reparte el presupuesto de anuncios. Acá lo único que decide es
+ * si la tarjeta del tablero se pinta para que alguien la atienda primero.
+ */
+function hasLegacyFormMarker(lead) {
+  const notas = String(lead?.additional_notes || '');
+  return notas.includes('[Meta leadgen_id=') || notas.includes('[TikTok lead_id=');
+}
+
 /** Las columnas de `leads` que hacen falta para resolver el origen. */
 export const LEAD_ORIGIN_COLUMNS = [
   'source',
