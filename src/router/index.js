@@ -18,6 +18,7 @@ import LeadReportView from '../views/LeadReportView.vue';
 import GeneralReportView from '../views/GeneralReportView.vue';
 import SetterReportView from '../views/SetterReportView.vue';
 import NoticesView from '../views/NoticesView.vue';
+import EmailMarketingView from '../views/EmailMarketingView.vue';
 import MetaWebhookTestView from '../views/MetaWebhookTestView.vue';
 import SocialInteractionsView from '../views/SocialInteractionsView.vue';
 import WhatsAppView from '../views/WhatsAppView.vue';
@@ -82,6 +83,13 @@ const router = createRouter({
     { path: '/admin/reporte-general', name: 'general-report', component: GeneralReportView, meta: { requiresAuth: true, permission: 'reports.general' } },
     { path: '/admin/reporte-setters', name: 'setter-report', component: SetterReportView, meta: { requiresAuth: true, permission: 'reports.setters' } },
     { path: '/admin/avisos', name: 'notices', component: NoticesView, meta: { requiresAuth: true, permission: 'notices.send' } },
+    /*
+     * Email marketing. El permiso es propio (`marketing.email`) y no
+     * `campaigns.view`: aquel son cifras de inversión y se mira, esto escribe a
+     * los clientes con el nombre de la empresa arriba — ver la cabecera de su
+     * migración, que explica además por qué no se siembra a nadie.
+     */
+    { path: '/admin/email-marketing', name: 'email-marketing', component: EmailMarketingView, meta: { requiresAuth: true, permission: 'marketing.email' } },
     /*
      * Proyectos es maestro-detalle: `ProjectsLayout` dibuja la columna con la
      * lista y las hijas ocupan el panel de la derecha. Son rutas anidadas y no

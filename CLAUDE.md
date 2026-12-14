@@ -3141,6 +3141,133 @@ antes de tocar el arranque de producción.
   `p.section-subheading` del resto de `/admin`. El cálculo de a quién le llega
   cruzaba el rol **por su nombre** y ahora por `role_id`, que es el dato que de
   verdad los une.
+- **Email marketing** (`/admin/email-marketing`, `EmailMarketingView.vue`, permiso
+  `marketing.email`, `emailCampaignService.js` + `emailAudience.js` y `emailTemplate.js` con test).
+  El panel sabía mandar correos de a uno —la cotización, el comprobante, la invitación al portal,
+  los avisos internos— pero no había forma de escribirle a la base: una promoción, el aviso de un
+  taller o el recordatorio de fin de ciclo se mandaban copiando direcciones a mano desde la Base de
+  Datos al Gmail de alguien, que es como se termina mandando con las direcciones en copia visible y
+  sin forma de saber a quién le llegó.
+  **No hay tabla de suscriptores**, y es la decisión que ordena todo lo demás: «los correos
+  registrados» son `leads.email` y `client_accounts.email`, que es donde ya están. Una lista
+  paralela habría que mantenerla sincronizada con las fichas, y el día que se separen nadie sabría
+  cuál dice la verdad — la misma razón por la que Cobranzas no tiene tabla de cuotas y el Reporte
+  de Leads no tiene tabla de movimientos. Lo propio son las tres cosas que no existían en ningún
+  lado: qué se escribió (`email_campaigns`), a quién le salió y cómo le fue a cada uno
+  (`email_campaign_recipients`), y quién pidió no recibir más (`email_optouts`).
+  **Un correo no sirve por existir.** `leads.email` es `notNullable`, así que el lead que entra por
+  el bot, por un formulario sin la pregunta del correo o por el evaluador nace con un marcador
+  (`sin-correo@…`, `pendiente-…`). Esa lista vivía escrita a mano dentro de `botMemory.js` —donde
+  impide que el bot dé por sabido un correo que nadie dio— y ahora vive en `emailAudience.js`, que
+  botMemory importa (`isRealEmail()`, con un test que lo comprueba **sobre el archivo**): con una
+  copia en cada sitio, el día que alguien agregue un marcador nuevo el bot dejaría de sembrarlo y
+  la campaña le seguiría escribiendo igual. Acá pesa más que allá — un correo inventado no «falla»:
+  rebota, y una tanda con rebotes es lo que hace que el dominio de la empresa empiece a caer en
+  spam, o sea que el daño no es no llegarle a ese contacto sino dejar de llegarle a todos los demás.
+  **El diseño se ve con los datos de un destinatario real**, que es la mitad del pedido original.
+  La vista previa llama a la MISMA función que arma el correo que sale (`buildMarketingEmail()`) y
+  la pide al servidor: con dos caminos —uno que dibuja la maqueta y otro que arma el correo—, lo
+  que se aprueba en pantalla no es lo que llega, y acá la vista previa es la única forma de revisar
+  algo antes de mandárselo a doscientas personas (misma regla que la vista previa del comprobante
+  de pago, que muestra el PDF que de verdad se adjunta; un test lo fija sobre el archivo del
+  servicio). Va **siempre a la vista**, en la columna de la derecha y no detrás de un botón ni de
+  una pestaña, y con los marcadores ya resueltos contra alguien de la lista: un `{{nombre}}`
+  literal no deja ver lo único que hay que revisar, que es cómo queda el saludo del que no tiene
+  nombre cargado. Sin destinatarios elegidos se dibuja con datos de ejemplo y **la pantalla lo
+  dice**: una vista previa inventada que no se anuncia hace creer que los marcadores ya se
+  resolvieron bien contra la base.
+  El correo se maqueta con **tablas y estilos en línea**, que no es descuido ni plantilla vieja:
+  Outlook de escritorio dibuja con el motor de Word, que ignora `flex`, `grid` y las hojas de
+  estilo externas, así que un correo maquetado con `<div>` y clases llega apilado y sin color a una
+  parte del público — y acá el público es la base entera, no una pantalla que se puede ir a mirar.
+  Por lo mismo el botón es una tabla y no un `<a>` con relleno: Outlook ignora el `padding` de un
+  enlace y el llamado a la acción llegaría como texto azul subrayado. El cuerpo se escribe en
+  **texto** y se escapa (un cuadro de HTML en manos de quien redacta es la otra forma de romperlo,
+  y lo pegado desde Word arrastra su propio marcado); lo que se respeta son los párrafos y los
+  saltos. Siempre viaja además la **versión en texto plano**: hay clientes que no dibujan HTML, y
+  los filtros de spam puntúan peor al que viene solo en HTML — en un envío masivo, la diferencia
+  entre la bandeja y el correo no deseado.
+  **Una persona es un destinatario, aunque figure en varias fichas** (`dedupeRecipients()`): el
+  mismo correo está en la ficha del lead y en la cuenta del portal que nació de ese lead, y hay
+  gemelos de antes del control de duplicados. Sin el desduplicado le llegan dos o tres copias, que
+  es la forma más rápida de que alguien marque spam — la misma decisión que `dedupeAttribution()`
+  en Campañas. Gana la primera aparición, y por eso el lead va primero: su ficha trae además la
+  universidad y la carrera, que es lo que los marcadores necesitan.
+  **La visibilidad es la del funnel y no una propia**: reusa `visibilityQueryFor()` +
+  `applyLeadVisibility()`, los mismos que el Reporte de Leads y el archivo de contratos firmados.
+  Sin eso la pantalla sería una puerta de atrás a los leads que alguien no ve en su tablero — y acá
+  devolvería además su correo, que es más de lo que la tarjeta muestra; `scope` viaja en la
+  respuesta para que la pantalla lo explique en vez de parecer vacía por error. Las **cuentas del
+  portal** no se filtran: son clientes con un proyecto en marcha, no leads en disputa, y la cuenta
+  no tiene por dónde colgarse del responsable comercial.
+  **«Elegir todos» elige lo que la lista MUESTRA** con sus filtros y no la base entera: el número
+  que se ve antes de marcar y la gente a la que le sale el correo tienen que ser los mismos — la
+  misma regla por la que el borrado de una columna del funnel filtra sobre lo que el tablero
+  DIBUJA. La lista de destinatarios se guarda como **foto completa** (igual que la disponibilidad
+  del asesor y el banco de closers): con un diff, un destinatario quitado sobrevive porque la
+  pantalla se olvidó de mandarlo, y ese sobreviviente recibe un correo que alguien decidió no
+  mandarle. Lo que llega se **vuelve a filtrar en el servidor** —el marcador y el dado de baja no
+  entran aunque la pantalla los haya mandado—, y un correo que no es de ninguna ficha **no se
+  guarda**: llegó por un camino que la pantalla no ofrece, y mandarle algo sería escribirle a
+  alguien de quien el panel no sabe nada, ni cómo se llama ni si pidió que no le escriban. Lo
+  salteado se informa y no se traga en silencio.
+  **Un envío no se puede repetir.** El estado pasa a `enviando` dentro de una transacción con
+  `forUpdate`, que es lo que hace que dos clics —o dos procesos— no arranquen dos tandas: sin eso,
+  la segunda encontraría la campaña en `borrador` y le escribiría a todos otra vez (el mismo
+  cuidado que `pickAssignee()` con el reparto de leads). Una campaña ya enviada **no se edita ni se
+  borra** (409): lo que dice esa fila es lo que la gente recibió, y es el único registro de que a
+  esas doscientas personas se les escribió. Lo que sí se puede es **reintentar los que fallaron**,
+  que es lo único sobre lo que hay algo que hacer. El envío **contesta antes de terminar** y la
+  tanda sigue de fondo: trescientos correos con la pausa del antispam son varios minutos y una
+  pantalla esperando se corta sola por tiempo de espera, dejando a quien apretó sin saber si salió
+  algo; el avance se consulta porque el estado vive en las filas de destinatarios y no en la
+  memoria del proceso, así que un reinicio a mitad de tanda deja dicho hasta dónde llegó. La pausa
+  entre correo y correo (`EMAIL_MARKETING_GAP_MS`) existe porque esto corre en hosting compartido
+  contra un SMTP con límite por minuto: disparada de golpe, la tanda se corta a la mitad con el
+  servidor rechazando por ritmo y la campaña queda con cien «fallidos» que no fallaron por nada del
+  destinatario. Un rebote **no corta la tanda** (`sendMarketingEmail()` devuelve `{ success }` en
+  vez de lanzar) y su motivo se guarda **tal cual y sin traducir**, que es lo único que dice qué
+  corregir — la misma regla que el mensaje de rechazo de Meta.
+  **La baja va en todos los correos y no detrás de una casilla**: sin ella, quien no quiere recibir
+  más no tiene otra salida que marcar spam, y eso le cuesta la entrega a toda la lista. Son dos
+  puertas y un solo camino — el enlace del pie y el encabezado `List-Unsubscribe` + `One-Click`,
+  que es la baja que ofrece el propio Gmail arriba del correo y la que de verdad usa la gente
+  (Gmail no abre el enlace: manda un POST, de ahí que la ruta acepte los dos verbos). El enlace va
+  **firmado** (`unsubscribeToken()`, HMAC con `JWT_SECRET`) porque sin firma cualquiera da de baja
+  a cualquier dirección escribiéndola en la barra —y de a miles, recorriendo una lista—, y una baja
+  no se deshace desde el panel sin preguntarle antes a la persona: es la misma razón por la que el
+  `target` del callback de OAuth viaja firmado dentro del `state`. Es **idempotente**: darse de
+  baja dos veces es la misma baja, y un error en la segunda vuelta le diría a alguien que su baja
+  no se registró cuando sí. Las bajas se **vuelven a consultar al enviar** y no solo al armar la
+  lista: entre que se eligieron los destinatarios y que alguien apretó enviar pueden haber pasado
+  días, y la que llegó en el medio es justamente la que no hay que pisar (mismo cuidado que la
+  reserva de un bloque, que se comprueba contra la agenda real al confirmar). Y quien se dio de
+  baja **sigue apareciendo en la lista, marcado y sin poder elegirse**: escondido, quien arma la
+  campaña lo busca, no lo encuentra y lo carga a mano por otro lado — que es exactamente la baja
+  incumplida (la misma decisión que «quien tiene monto y ya no está en el equipo no desaparece»).
+  La **prueba** va solo al correo de quien la pide y **no deja fila ni marca la campaña**: es para
+  ver cómo se ve de verdad en Gmail, en Outlook y en el teléfono, que es lo que un iframe no puede
+  contestar, sin gastar el único envío que la campaña tiene. Mismo patrón y mismas razones que los
+  botones de correo de prueba de Entregables y de Proyectos y que `POST /api/push/test`; va **sin**
+  la cabecera de baja, porque ahí un clic distraído daría de baja al propio equipo.
+  El **permiso es propio** y no `campaigns.view` —aquel son cifras agregadas de inversión y esto
+  escribe a los clientes con el nombre de la empresa arriba; mientras fueran el mismo, dárselo a
+  alguien para que revise el gasto le daría además la lista entera de correos y el botón de
+  mandarle algo a todos (el mismo reparto que hizo `campaigns.messages`)—, ni `notices.send`, que
+  suena en el bolsillo del equipo y no sale hacia afuera. Y **no se siembra a nadie**, al revés que
+  casi todos los permisos nuevos de este panel (`projects.pay` a quien ya ve importes,
+  `reports.general` a quien ya tenía Finanzas): aquellos abren una pantalla que muestra algo que
+  esa persona ya podía ver por otro lado, así que nadie pasaba a ver nada nuevo al desplegar; esto
+  no muestra, **manda**. Al desplegar, entonces, la pantalla no le aparece a nadie —ni al
+  administrador— y hay que entrar a dárselo desde Roles y Permisos: es el mismo primer día que el
+  filtro de «cada quien ve sus leads», y queda dicho acá y en el README en vez de descubrirse
+  buscando una pantalla que no está.
+  **Lo que todavía no está verificado**: la cadena hasta la bandeja de un destinatario real. Las
+  reglas, las rutas, la vista previa, los topes de 409/422 y la tanda de fondo se comprobaron
+  contra la base el 14/12/2026 —la tanda, con un destinatario dado de baja, que corta antes del
+  SMTP—, pero no se mandó un solo correo de verdad: el `.env` de este entorno apunta al Gmail de la
+  empresa y una prueba habría salido desde su dominio. Cómo se ve en Outlook y si la cabecera
+  `List-Unsubscribe` la toma Gmail son cosas que hay que mirar con el botón de prueba en la mano.
 - **Cada aviso automático se puede acotar a ciertos perfiles**
   (`notification_routing`, `notificationAudience.js` con test,
   `notificationRoutingService.js`, `GET`/`PUT /api/notification-routing` bajo `roles.manage`,

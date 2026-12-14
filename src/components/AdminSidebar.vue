@@ -259,6 +259,20 @@
           </svg>
           <span class="nav-label" v-if="!isCollapsed">Avisos al equipo</span>
         </router-link>
+
+        <router-link
+          v-if="hasPermission('marketing.email')"
+          to="/admin/email-marketing"
+          class="nav-item"
+          :class="{ 'is-active': $route.path === '/admin/email-marketing' }"
+          @click="closeMobile"
+        >
+          <svg class="nav-icon" style="color: var(--accent-cyan);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="4" width="20" height="16" rx="2"/>
+            <path d="m22 7-10 6L2 7"/>
+          </svg>
+          <span class="nav-label" v-if="!isCollapsed">Email marketing</span>
+        </router-link>
       </div>
 
       <!-- Finanzas y Reportes -->

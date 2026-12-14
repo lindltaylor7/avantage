@@ -78,6 +78,7 @@ import { NotificationRoutingService } from './services/notificationRoutingServic
 import { DeviceTokenService } from './services/deviceTokenService.js';
 import { PushService } from './services/pushService.js';
 import { NoticeService } from './services/noticeService.js';
+import { EmailCampaignService } from './services/emailCampaignService.js';
 import { ProjectSettingsService } from './services/projectSettingsService.js';
 import { ProjectNoticeService } from './services/projectNoticeService.js';
 import { PaymentNoticeService } from './services/paymentNoticeService.js';
@@ -239,6 +240,16 @@ const clientAccountService = new ClientAccountService();
 // Los avisos que el equipo se escribe a mano: son filas de `notifications`
 // con autor, no una tabla paralela. Ver la cabecera de `noticeService.js`.
 const noticeService = new NoticeService({ notificationService });
+/*
+ * Email marketing: las campañas de correo a los contactos registrados.
+ *
+ * Recibe `leadService` para preguntarle el alcance de visibilidad de quien
+ * mira (`visibilityQueryFor()`) y no para leer leads por su cuenta: la lista de
+ * destinatarios no puede ser una puerta de atrás a los leads que alguien no ve
+ * en su tablero — y ahí devolvería además su correo, que es más de lo que la
+ * tarjeta muestra. Ver la cabecera de `emailCampaignService.js`.
+ */
+const emailCampaignService = new EmailCampaignService({ emailService, leadService });
 const projectSettingsService = new ProjectSettingsService();
 // Avisa al equipo cuando nace un proyecto: casi siempre lo crea el sistema solo
 // al cerrarse una venta, así que sin esto nadie se entera hasta entrar a mirar.
@@ -1645,6 +1656,219 @@ app.post('/api/notices', requireAuth, requirePermission('notices.send'), async (
     res.status(422).json({ error: error.message });
   }
 });
+
+
+/* ─────────────────────────── Email marketing ───────────────────────────── */
+
+/**
+ * Las campañas de correo a los contactos registrados
+ * (`/admin/email-marketing`, `emailCampaignService.js`).
+ *
+ * Todas piden `marketing.email` y no `campaigns.view`: aquel son cifras de
+ * inversión y se mira, esto **escribe a los clientes** con el nombre de la
+ * empresa arriba. Mientras fueran el mismo permiso, dárselo a alguien para que
+ * revise el gasto de los anuncios le daría además la lista entera de correos y
+ * el botón de mandarle algo a todos — el mismo reparto que hizo
+ * `campaigns.messages`.
+ *
+ * La excepción es la **baja**, que es pública: la aprieta el destinatario desde
+ * su correo, que no tiene ni puede tener sesión en el panel. Lo que la protege
+ * es la firma del enlace (ver `unsubscribeToken()`).
+ */
+app.get('/api/email-marketing/audience', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    const { search, group, page } = req.query;
+    res.json(await emailCampaignService.audience(req.user, { search, group, page }));
+  } catch (error) {
+    console.error('❌ Error al listar los correos registrados:', error);
+    res.status(500).json({ error: 'Error al listar los correos registrados.', details: error.message });
+  }
+});
+
+app.get('/api/email-marketing/opt-outs', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    res.json({ optOuts: await emailCampaignService.optOuts() });
+  } catch (error) {
+    console.error('❌ Error al listar las bajas:', error);
+    res.status(500).json({ error: 'Error al listar las bajas.', details: error.message });
+  }
+});
+
+app.get('/api/email-marketing/campaigns', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    res.json({ campaigns: await emailCampaignService.list() });
+  } catch (error) {
+    console.error('❌ Error al listar las campañas de correo:', error);
+    res.status(500).json({ error: 'Error al listar las campañas.', details: error.message });
+  }
+});
+
+app.get('/api/email-marketing/campaigns/:id', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    const campaña = await emailCampaignService.get(req.params.id);
+    if (!campaña) return res.status(404).json({ error: 'No se encontró la campaña.' });
+    res.json(campaña);
+  } catch (error) {
+    console.error('❌ Error al leer la campaña de correo:', error);
+    res.status(500).json({ error: 'Error al leer la campaña.', details: error.message });
+  }
+});
+
+app.post('/api/email-marketing/campaigns', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    // El autor es la SESIÓN y nunca un campo del formulario: es lo único que
+    // contesta de dónde salió un correo que le llegó a toda la base.
+    res.json(await emailCampaignService.create(req.body || {}, req.user.id));
+  } catch (error) {
+    console.warn(`⚠️  Campaña rechazada: ${error.message}`);
+    res.status(422).json({ error: error.message });
+  }
+});
+
+app.put('/api/email-marketing/campaigns/:id', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    res.json(await emailCampaignService.update(req.params.id, req.body || {}));
+  } catch (error) {
+    // Una campaña ya enviada no se edita: lo que dice esa fila es lo que la
+    // gente recibió. Eso es 409 y no 422 — no es un dato mal escrito, es un
+    // estado que no admite el cambio.
+    if (error.code === 'CAMPAIGN_NOT_DRAFT') {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
+    console.warn(`⚠️  Campaña rechazada: ${error.message}`);
+    res.status(422).json({ error: error.message });
+  }
+});
+
+app.delete('/api/email-marketing/campaigns/:id', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    res.json(await emailCampaignService.remove(req.params.id));
+  } catch (error) {
+    if (error.code === 'CAMPAIGN_NOT_DRAFT') {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
+    res.status(404).json({ error: error.message });
+  }
+});
+
+app.put('/api/email-marketing/campaigns/:id/recipients', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    const { emails } = req.body || {};
+    const resumen = await emailCampaignService.setRecipients(
+      req.params.id,
+      Array.isArray(emails) ? emails : []
+    );
+    res.json({ success: true, ...resumen });
+  } catch (error) {
+    if (error.code === 'CAMPAIGN_NOT_DRAFT') {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
+    console.warn(`⚠️  Destinatarios rechazados: ${error.message}`);
+    res.status(422).json({ error: error.message });
+  }
+});
+
+/**
+ * El correo tal como le va a llegar a una persona.
+ *
+ * Es lo que la pantalla dibuja en el iframe, y sale de la MISMA función que el
+ * envío (`buildMarketingEmail()`): con dos caminos, lo que se aprueba en
+ * pantalla no es lo que llega.
+ */
+app.get('/api/email-marketing/campaigns/:id/preview', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    res.json(await emailCampaignService.preview(req.params.id, { email: req.query.email }));
+  } catch (error) {
+    console.error('❌ Error al armar la vista previa:', error);
+    res.status(404).json({ error: error.message });
+  }
+});
+
+/**
+ * Prueba: va solo al correo de quien la pide y no marca la campaña.
+ *
+ * Es para ver cómo se ve de verdad en Gmail, en Outlook y en el teléfono, que
+ * es lo que un iframe no puede contestar. Mismo patrón y mismas razones que los
+ * botones de correo de prueba de Entregables y de Proyectos.
+ */
+app.post('/api/email-marketing/campaigns/:id/test', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    res.json(await emailCampaignService.sendTest(req.params.id, req.user));
+  } catch (error) {
+    console.warn(`⚠️  Prueba de campaña rechazada: ${error.message}`);
+    res.status(422).json({ error: error.message });
+  }
+});
+
+/**
+ * Manda la campaña. Contesta antes de terminar: la tanda sigue de fondo.
+ *
+ * Trescientos correos con la pausa del antispam son varios minutos, y una
+ * pantalla esperando esa respuesta se corta sola por tiempo de espera —
+ * dejando a quien apretó sin saber si salió algo. El avance se consulta con el
+ * `GET` de la campaña, que lee las filas de destinatarios.
+ */
+app.post('/api/email-marketing/campaigns/:id/send', requireAuth, requirePermission('marketing.email'), async (req, res) => {
+  try {
+    res.json(await emailCampaignService.send(req.params.id, req.user.id));
+  } catch (error) {
+    if (['CAMPAIGN_SENDING', 'CAMPAIGN_ALREADY_SENT'].includes(error.code)) {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
+    console.warn(`⚠️  Envío de campaña rechazado: ${error.message}`);
+    res.status(422).json({ error: error.message });
+  }
+});
+
+/**
+ * La baja. **Es la única ruta pública del módulo** y tiene que serlo: la
+ * aprieta el destinatario desde su correo, que no tiene sesión en el panel.
+ *
+ * Lo que la protege es la firma del enlace: sin ella, cualquiera daría de baja
+ * direcciones ajenas recorriendo una lista.
+ *
+ * Contesta con una página y no con JSON porque el que llega acá es una persona
+ * que hizo clic en un correo, no un programa. El `POST` existe para
+ * `List-Unsubscribe-Post`, que es la baja de un clic que ofrece el propio Gmail
+ * arriba del correo: Gmail no abre el enlace, manda un POST — con solo el GET,
+ * ese botón (que es el que de verdad usa la gente) no haría nada.
+ */
+async function handleEmailUnsubscribe(req, res) {
+  const email = req.query.e || req.body?.e;
+  const token = req.query.t || req.body?.t;
+  const campaignId = req.query.c || req.body?.c || null;
+
+  let resultado = { success: false, reason: 'invalid' };
+  try {
+    resultado = await emailCampaignService.unsubscribe({ email, token, campaignId });
+  } catch (error) {
+    console.error('❌ Error al registrar la baja de correo:', error);
+  }
+
+  // El POST de Gmail no muestra nada: espera un 200 y ya.
+  if (req.method === 'POST') {
+    return res.status(resultado.success ? 200 : 400).json(resultado);
+  }
+
+  const titulo = resultado.success ? 'Listo, no te escribimos más' : 'No pudimos procesar la baja';
+  const detalle = resultado.success
+    ? 'Sacamos tu correo de nuestra lista de envíos. Si querés volver a recibirlos, escribinos.'
+    : 'El enlace no es válido o está incompleto. Respondé este correo y te sacamos de la lista a mano.';
+
+  res.status(resultado.success ? 200 : 400).send(`<!doctype html>
+<html lang="es"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${titulo}</title></head>
+<body style="margin:0;font-family:'Segoe UI',Tahoma,sans-serif;background:#F1F5F9;">
+  <div style="max-width:520px;margin:12vh auto;padding:32px;background:#fff;border-radius:14px;border:1px solid #E2E8F0;">
+    <h1 style="margin:0 0 12px;font-size:20px;color:#0F172A;">${titulo}</h1>
+    <p style="margin:0;font-size:15px;line-height:1.6;color:#475569;">${detalle}</p>
+  </div>
+</body></html>`);
+}
+
+app.get('/api/email-marketing/baja', handleEmailUnsubscribe);
+app.post('/api/email-marketing/baja', handleEmailUnsubscribe);
 
 /**
  * Dispositivos de la app móvil y push de Firebase.

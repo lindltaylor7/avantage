@@ -1,4 +1,5 @@
 import { normalizeThesisSituation } from './leadQualification.js';
+import { isRealEmail } from './emailAudience.js';
 
 /**
  * Memoria estructurada de la conversación del bot.
@@ -158,11 +159,20 @@ export function rehydrateAnswers(lead = null) {
 
   if (!isPlaceholderTopic(lead.topic)) answers.problem = String(lead.topic).trim();
 
-  // El alta automática rellena el correo con un marcador para cumplir el
-  // `notNullable` de la tabla; sembrarlo haría que el bot no pida el correo
-  // real y la reunión se agende contra una dirección que no existe.
+  /*
+   * El alta automática rellena el correo con un marcador para cumplir el
+   * `notNullable` de la tabla; sembrarlo haría que el bot no pida el correo
+   * real y la reunión se agende contra una dirección que no existe.
+   *
+   * La pregunta se hace con `isRealEmail()` y no con la lista de marcadores
+   * escrita acá, que es donde vivía: el envío masivo de email marketing
+   * necesita exactamente la misma respuesta —a un marcador no se le puede
+   * mandar nada— y con una copia en cada sitio, el día que alguien agregue un
+   * marcador nuevo el bot dejaría de sembrarlo y la campaña le seguiría
+   * escribiendo igual.
+   */
   const email = String(lead.email || '').trim();
-  if (email.includes('@') && !/^(?:sin-correo|no-?reply|pendiente|prospecto)/i.test(email)) {
+  if (isRealEmail(email)) {
     answers.email = email;
   }
 

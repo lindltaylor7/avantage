@@ -23,6 +23,7 @@ const PERMISOS = [
   { key: 'leads.routing', label: 'Reparto automático de leads' },
   { key: 'leads.report', label: 'Reporte de Leads (trazabilidad de etapas)' },
   { key: 'notices.send', label: 'Avisos al equipo (enviar notificaciones)' },
+  { key: 'marketing.email', label: 'Email marketing (escribir y enviar campañas de correo)' },
   { key: 'setter.view', label: 'Setter Funnel' },
   { key: 'setter.view_all', label: 'Ver todos los leads del Setter Funnel (no solo los asignados)' },
   { key: 'setter.filter_assignee', label: 'Filtrar el Setter Funnel por responsable (ver el tablero de cada persona)' },

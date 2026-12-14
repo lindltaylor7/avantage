@@ -642,4 +642,78 @@ ${actionLabel}: ${actionUrl}` : ''}`,
       };
     }
   }
+  /**
+   * Un correo de la campaña de email marketing.
+   *
+   * Es el único método de esta clase que recibe el HTML **ya armado**: el resto
+   * lo construye acá adentro porque cada uno tiene su propio formato fijo (la
+   * cotización, el comprobante, la invitación al portal), mientras que el de
+   * marketing lo arma `emailTemplate.js` — y lo arma ahí porque la vista previa
+   * de la pantalla tiene que poder pedir exactamente el mismo HTML sin mandar
+   * nada. Con el diseño escrito acá, la vista previa tendría que reconstruirlo
+   * y lo que se aprueba en pantalla dejaría de ser lo que llega.
+   *
+   * Devuelve `{ success }` en vez de lanzar, como los demás envíos del panel: a
+   * una tanda de doscientos, un rebote no le puede cortar los ciento noventa y
+   * nueve que faltan — el destinatario que falló queda marcado con su motivo y
+   * la tanda sigue.
+   */
+  async sendMarketingEmail(recipientEmail, { subject, html, text, unsubscribeUrl = null }) {
+    await this.initPromise;
+
+    const fromAddress = process.env.SMTP_FROM || '"Avantage Group" <tesis@avantagegroup.pe>';
+
+    const mailOptions = {
+      from: fromAddress,
+      to: recipientEmail,
+      subject,
+      html,
+      // El texto plano no es un adorno: hay clientes que no dibujan HTML, y los
+      // filtros de spam puntúan peor al correo que viene solo en HTML — que en
+      // un envío masivo es la diferencia entre llegar a la bandeja y al correo
+      // no deseado.
+      text,
+      attachments: [{
+        filename: 'avantage-group.png',
+        path: fileURLToPath(BRAND_MARK_PATH),
+        cid: BRAND_MARK_CID
+      }]
+    };
+
+    /*
+     * `List-Unsubscribe` es la baja que el propio Gmail ofrece arriba del
+     * correo, al lado del remitente. Va **además** del enlace del pie y no en
+     * su lugar: es la que de verdad usa la gente, y sin ella quien no quiere
+     * recibir más marca spam — que le cuesta la entrega a toda la lista, no
+     * solo a ese correo. `One-Click` es lo que Gmail y Yahoo exigen desde 2024
+     * a quien manda en volumen, y el `POST` al que apunta es la misma ruta del
+     * enlace del pie: un solo camino de baja, así que no puede pasar que una
+     * puerta dé de baja y la otra no.
+     *
+     * No va en el correo de prueba (llega con `unsubscribeUrl` en null): ahí un
+     * clic distraído daría de baja al propio equipo.
+     */
+    if (unsubscribeUrl) {
+      mailOptions.headers = {
+        'List-Unsubscribe': `<${unsubscribeUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
+      };
+    }
+
+    try {
+      if (!this.transporter) throw new Error('El servidor de correo no está disponible.');
+      const info = await this.transporter.sendMail(mailOptions);
+      return {
+        success: true,
+        messageId: info.messageId,
+        recipient: recipientEmail,
+        previewUrl: nodemailer.getTestMessageUrl(info) || null
+      };
+    } catch (error) {
+      // No se escribe en consola por destinatario: una tanda con cincuenta
+      // rebotes llenaría el log del proceso con lo mismo cincuenta veces. El
+      // motivo queda en la fila del destinatario, que es donde se consulta.
+      return { success: false, error: error.message, recipient: recipientEmail };
+    }
+  }
 }
