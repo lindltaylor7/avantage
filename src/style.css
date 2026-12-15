@@ -1242,6 +1242,69 @@ p.section-subheading {
 }
 
 /* ---------------------------------------------------------------------------
+   TARJETAS Y AYUDAS DE CAMPO DEL PANEL (.card, .card-title, .field-hint)
+
+   La superficie sobre la que una pantalla apoya un bloque de contenido, su
+   título, y el renglón chico que explica un campo debajo del campo.
+
+   Estaban definidas SOLO dentro del `<style scoped>` de `NoticesView`, así que
+   la pantalla siguiente que las usara —Email marketing fue la primera— no
+   dibujaba ninguna tarjeta: los bloques quedaban flotando sobre el fondo de la
+   página, sin borde ni relleno, y `.field-hint` salía del tamaño del texto
+   normal, compitiendo con las etiquetas que tiene al lado en vez de aclararlas.
+   Es el mismo fallo que ya habían tenido los botones y las bandas de estado, y
+   no rompe nada: la pantalla simplemente se ve mal, que es lo que hace que se
+   descubra tarde.
+
+   Van SIN el prefijo `.admin-layout`, igual que `.btn-action-*` y por la misma
+   razón: con 0,1,0 de especificidad, la copia scoped de cualquier vista (clase
+   + atributo, 0,2,0) sigue ganando, así que `NoticesView` no cambia de aspecto
+   y las pantallas nuevas heredan lo correcto.
+   --------------------------------------------------------------------------- */
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg, 12px);
+  padding: 1rem;
+}
+
+.card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin: 0 0 0.85rem;
+  color: var(--text-main);
+}
+
+/*
+ * La ayuda de un campo va en bloque y CHICA: puesta al tamaño del texto normal
+ * pesa lo mismo que la etiqueta que está explicando, y entonces el formulario
+ * se lee como dos columnas de texto en vez de como campos con su aclaración.
+ */
+.field-hint {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+  line-height: 1.45;
+}
+
+/*
+ * El paréntesis de una etiqueta —«Nombre (solo para encontrarla acá)»— es la
+ * aclaración y no el nombre del campo, así que no va en negrita ni en itálica:
+ * en una columna de etiquetas, la itálica llama más la atención que el nombre.
+ */
+.form-label em {
+  font-weight: 400;
+  font-style: normal;
+  color: var(--text-muted);
+}
+
+/* ---------------------------------------------------------------------------
    BANDAS DE ESTADO DEL PANEL (.state-banner)
 
    El renglón que una pantalla usa para decir algo sobre sí misma: un error de

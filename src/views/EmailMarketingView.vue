@@ -351,9 +351,14 @@
               con sus datos ya puestos.
             </p>
 
-            <p class="em-preview-subject">
+            <!--
+              El asunto sale solo cuando hay algo que mostrar: un renglón
+              «ASUNTO —» sobre una tarjeta vacía parece un campo que no se pudo
+              cargar, cuando lo que pasa es que la campaña todavía no se guardó.
+            -->
+            <p v-if="preview?.subject" class="em-preview-subject">
               <span class="em-preview-label">Asunto</span>
-              {{ preview?.subject || '—' }}
+              {{ preview.subject }}
             </p>
 
             <!--
@@ -367,9 +372,16 @@
               v-if="preview?.html" :srcdoc="preview.html" class="em-preview-frame"
               title="Vista previa del correo"
             ></iframe>
-            <p v-else class="em-empty">
-              {{ isNew ? 'Guardá la campaña para ver el diseño.' : 'Armando la vista previa…' }}
-            </p>
+            <!--
+              El vacío ocupa el alto del correo que va a ir ahí, en vez de dejar
+              la tarjeta como una tira de dos renglones al lado de un formulario
+              largo: así se ve dónde va a aparecer el diseño y la pantalla no se
+              reacomoda entera al guardar.
+            -->
+            <div v-else class="em-preview-empty">
+              <span class="em-preview-empty-icon">✉️</span>
+              <p>{{ isNew ? 'Guardá la campaña y acá vas a ver el correo tal como le va a llegar.' : 'Armando la vista previa…' }}</p>
+            </div>
           </div>
         </div>
 
@@ -842,16 +854,29 @@ onUnmounted(() => {
 /*
  * El formulario y la vista previa, lado a lado: el diseño es lo que esta
  * pantalla vino a mostrar, así que no se esconde detrás de una pestaña.
- * `minmax(0, …)` en las dos porque el iframe y la tabla de resultados tienen
- * ancho mínimo propio y con `1fr` a secas se comen la rejilla.
+ *
+ * La vista previa se tope en 640 px y no se lleva la mitad de la pantalla: el
+ * correo se maqueta a 600 px de ancho (es lo que entra en una ventana de Gmail
+ * y en un teléfono), así que todo lo que sobre de ahí no agranda el correo —
+ * agrega fondo gris alrededor mientras le roba ancho al formulario, que sí lo
+ * usa. `minmax(0, …)` en las dos porque el iframe y la tabla de resultados
+ * tienen ancho mínimo propio y con `1fr` a secas se comen la rejilla.
  */
 .em-panes {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 640px);
   gap: 1rem;
   align-items: start;
 }
+/*
+ * Y el formulario tampoco se estira sin fin: un campo de texto de 900 px es
+ * más largo que cualquier cosa que se escriba adentro, y la etiqueta queda a
+ * una cuadra del final del campo. El resto del panel es denso y esta pantalla
+ * no tiene por qué ser la excepción.
+ */
 .em-form { padding: 1rem; }
+.em-form > .form-group,
+.em-form > .field-hint { max-width: 620px; }
 .em-action-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
 
 .em-locked {
@@ -952,6 +977,24 @@ onUnmounted(() => {
   color: var(--text-muted);
   font-weight: 500;
 }
+.em-preview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  /* El mismo alto que el iframe: lo que va a ocupar el correo cuando aparezca. */
+  height: 560px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  text-align: center;
+  padding: 1rem;
+}
+.em-preview-empty p { margin: 0; max-width: 24rem; }
+.em-preview-empty-icon { font-size: 1.8rem; opacity: 0.55; }
+
 .em-preview-frame {
   width: 100%;
   height: 560px;
