@@ -525,10 +525,30 @@ function statusPill(status) {
   return { borrador: 'pill-neutral', enviando: 'pill-warning', enviado: 'pill-success' }[status] || 'pill-neutral';
 }
 
+/*
+ * `apiFetch` devuelve la **Response cruda** y no el JSON: adjunta el token y
+ * cierra la sesión con un 401, nada más. Esta pantalla estaba escrita como si
+ * devolviera el cuerpo ya parseado, así que `audience.value` quedaba siendo una
+ * Response —sin `recipients`— y la pestaña de destinatarios se caía al dibujar
+ * ("Cannot read properties of undefined (reading 'filter')"); lo mismo le
+ * pasaba a la lista, a la vista previa y al guardado, que no fallaban a la
+ * vista porque el servidor sí hacía su parte. El wrapper se hace acá y no en
+ * `apiClient.js` porque las otras cuarenta vistas dependen de recibir la
+ * Response.
+ */
+async function pedirJson(url, options) {
+  const response = await apiFetch(url, options);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.error || `No se pudo completar la operación (${response.status}).`);
+  }
+  return data ?? {};
+}
+
 async function loadCampaigns() {
   loadingList.value = true;
   try {
-    const data = await apiFetch('/api/email-marketing/campaigns');
+    const data = await pedirJson('/api/email-marketing/campaigns');
     campaigns.value = data.campaigns || [];
   } catch (error) {
     say(error.message || 'No se pudieron cargar las campañas.', 'error');
@@ -542,7 +562,7 @@ async function selectCampaign(id) {
   selectedId.value = id;
   tab.value = 'contenido';
   try {
-    const data = await apiFetch(`/api/email-marketing/campaigns/${id}`);
+    const data = await pedirJson(`/api/email-marketing/campaigns/${id}`);
     selected.value = data;
     form.value = {
       name: data.name || '',
@@ -582,8 +602,8 @@ async function save() {
   try {
     const cuerpo = JSON.stringify(form.value);
     const guardada = isNew.value
-      ? await apiFetch('/api/email-marketing/campaigns', { method: 'POST', body: cuerpo })
-      : await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}`, { method: 'PUT', body: cuerpo });
+      ? await pedirJson('/api/email-marketing/campaigns', { method: 'POST', body: cuerpo })
+      : await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}`, { method: 'PUT', body: cuerpo });
 
     const eraNueva = isNew.value;
     isNew.value = false;
@@ -604,7 +624,7 @@ async function save() {
 }
 
 async function saveRecipients() {
-  const data = await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}/recipients`, {
+  const data = await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}/recipients`, {
     method: 'PUT',
     body: JSON.stringify({ emails: [...chosen.value] })
   });
@@ -621,7 +641,7 @@ async function saveRecipients() {
     if (unknown > 0) partes.push(`${unknown} no están en ninguna ficha`);
     say(`Quedaron ${data.recipients} destinatarios: ${partes.join(' y ')}.`, 'warn');
   }
-  const refrescada = await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}`);
+  const refrescada = await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}`);
   selected.value = refrescada;
   chosen.value = new Set((refrescada.recipients || []).map((r) => r.email));
   if (!previewEmail.value) previewEmail.value = refrescada.recipients?.[0]?.email || '';
@@ -631,7 +651,7 @@ async function loadAudience() {
   loadingAudience.value = true;
   try {
     const params = new URLSearchParams({ search: audienceSearch.value, group: audienceGroup.value });
-    audience.value = await apiFetch(`/api/email-marketing/audience?${params}`);
+    audience.value = await pedirJson(`/api/email-marketing/audience?${params}`);
   } catch (error) {
     say(error.message || 'No se pudieron cargar los correos registrados.', 'error');
   } finally {
@@ -672,7 +692,7 @@ async function loadPreview() {
   if (!selectedId.value) return;
   try {
     const params = previewEmail.value ? `?email=${encodeURIComponent(previewEmail.value)}` : '';
-    preview.value = await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}/preview${params}`);
+    preview.value = await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}/preview${params}`);
   } catch (error) {
     say(error.message || 'No se pudo armar la vista previa.', 'error');
   }
@@ -689,7 +709,7 @@ watch(form, () => {
   clearTimeout(previewTimer);
   previewTimer = setTimeout(async () => {
     try {
-      await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}`, {
+      await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}`, {
         method: 'PUT',
         body: JSON.stringify(form.value)
       });
@@ -712,7 +732,7 @@ function watchProgress() {
   if (selected.value?.status !== 'enviando') return;
   progressTimer = setInterval(async () => {
     try {
-      const data = await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}`);
+      const data = await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}`);
       selected.value = data;
       if (data.status !== 'enviando') {
         stopProgress();
@@ -732,7 +752,7 @@ function stopProgress() {
 async function sendTest() {
   sendingTest.value = true;
   try {
-    const data = await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}/test`, { method: 'POST' });
+    const data = await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}/test`, { method: 'POST' });
     say(`Te mandamos la prueba a ${data.recipient}. Miralo en tu correo, no acá.`);
   } catch (error) {
     say(error.message || 'No se pudo mandar la prueba.', 'error');
@@ -756,8 +776,8 @@ async function confirmSend() {
 
   sending.value = true;
   try {
-    await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}/send`, { method: 'POST' });
-    const data = await apiFetch(`/api/email-marketing/campaigns/${selectedId.value}`);
+    await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}/send`, { method: 'POST' });
+    const data = await pedirJson(`/api/email-marketing/campaigns/${selectedId.value}`);
     selected.value = data;
     await loadCampaigns();
     say('Empezó a salir. Te vamos mostrando el avance acá abajo.');
