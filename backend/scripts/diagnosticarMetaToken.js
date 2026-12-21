@@ -115,7 +115,7 @@ console.log(`   META_APP_ID             ${process.env.META_APP_ID || '(sin defin
 if (!TOKEN) {
   console.log('\n❌ No hay token configurado. Sin eso no hay nada que diagnosticar:');
   console.log('   definí META_PAGE_ACCESS_TOKEN en el .env del servidor y volvé a correr esto.');
-  await db.destroy();
+  await db.destroy().catch(() => {});
   process.exit(0);
 }
 if (!process.env.META_APP_ID) {
@@ -250,12 +250,31 @@ if (!pageId) {
 
   // ── 5. Formularios y cuántos leads de cada uno llegaron ───────────────────
   console.log('\n▶ 5. Formularios de la Página vs. lo que hay en el CRM');
-  const enCrm = await db('leads')
-    .whereNotNull('meta_form_id')
-    .select('meta_form_id')
-    .count({ total: '*' })
-    .groupBy('meta_form_id');
-  const porFormulario = new Map(enCrm.map((fila) => [String(fila.meta_form_id), Number(fila.total)]));
+  /*
+   * Si la base no está a mano, el diagnóstico sigue.
+   *
+   * Las cuatro preguntas que de verdad explican el «#190» —tipo de token,
+   * permisos, suscripción y alcance de página— no necesitan una sola fila
+   * nuestra, y son las que hay que poder contestar desde cualquier terminal:
+   * la de producción, la de alguien que solo tiene el token, o la propia
+   * mientras se prueba un token nuevo. Exigir MySQL para todo convertiría un
+   * diagnóstico de Meta en un diagnóstico de nuestra base.
+   */
+  let porFormulario = new Map();
+  let hayBase = true;
+  try {
+    const enCrm = await db('leads')
+      .whereNotNull('meta_form_id')
+      .select('meta_form_id')
+      .count({ total: '*' })
+      .groupBy('meta_form_id');
+    porFormulario = new Map(enCrm.map((fila) => [String(fila.meta_form_id), Number(fila.total)]));
+  } catch (error) {
+    hayBase = false;
+    console.log(`   ⚠️ No se pudo consultar la base (${error.message}).`);
+    console.log('      Se listan los formularios de Meta igual, sin el cruce contra el CRM.');
+    avisos.push('No se pudo leer la base, así que no se comparó cuántos leads de cada formulario llegaron al CRM. Lo demás del diagnóstico no depende de eso.');
+  }
 
   const formularios = [];
   let siguiente = null;
@@ -269,10 +288,14 @@ if (!pageId) {
     if (!respuesta.ok) {
       listadoOk = false;
       console.log(`   ⚠️ No se pudieron listar los formularios (${respuesta.error}).`);
-      console.log(porFormulario.size
-        ? `      Se muestran solo los ${porFormulario.size} que ya tienen algún lead en el CRM.`
-        : '      Y en el CRM no hay un solo lead con formulario, así que no queda nada contra qué comparar:\n'
-          + '      con el token arreglado esta lista dirá qué formularios existen de verdad.');
+      if (porFormulario.size) {
+        console.log(`      Se muestran solo los ${porFormulario.size} que ya tienen algún lead en el CRM.`);
+      } else if (!hayBase) {
+        console.log('      Y la base tampoco respondió, así que no queda nada contra qué comparar.');
+      } else {
+        console.log('      Y en el CRM no hay un solo lead con formulario, así que no queda nada contra qué\n'
+          + '      comparar: con el token arreglado esta lista dirá qué formularios existen de verdad.');
+      }
       break;
     }
     formularios.push(...(respuesta.data?.data || []));
@@ -306,13 +329,16 @@ if (!pageId) {
     }
 
     const nombre = form.nombre || '(sin nombre)';
-    const marca = propios === 0 ? '  ← ningún lead suyo llegó al CRM' : '';
+    // Sin base no se escribe «en el CRM: 0»: eso afirmaría que no llegó
+    // ninguno, cuando lo que pasa es que no se pudo mirar.
+    const crm = hayBase ? `en el CRM: ${propios}` : 'en el CRM: sin dato';
+    const marca = hayBase && propios === 0 ? '  ← ningún lead suyo llegó al CRM' : '';
     console.log(`   · ${nombre}`);
     console.log(`     id ${form.id}${form.estado ? ` · ${form.estado}` : ''}`);
-    console.log(`     en el CRM: ${propios}${enMeta !== null ? ` · en Meta: ${enMeta}` : ''}${marca}`);
+    console.log(`     ${crm}${enMeta !== null ? ` · en Meta: ${enMeta}` : ''}${marca}`);
   }
 
-  const vacios = lista.filter((form) => !porFormulario.get(form.id)).length;
+  const vacios = hayBase ? lista.filter((form) => !porFormulario.get(form.id)).length : 0;
   if (listadoOk && vacios > 0) {
     avisos.push(`${vacios} formulario(s) no tienen un solo lead en el CRM. Si alguno estuvo activo, sus leads se perdieron enteros: no figuran ni como faltantes en la pantalla de Conciliación, que solo mira los que ya tienen alguno.`);
   }
@@ -365,4 +391,5 @@ console.log('   Administrador de anuncios NO cuenta envíos de formulario, cuent
 console.log('   conversión configurado en la campaña. Para comparar contra el CRM hay que mirar');
 console.log('   el reporte de clientes potenciales del formulario.\n');
 
-await db.destroy();
+// Cerrar la conexión no puede ser lo que haga fallar un diagnóstico que ya imprimió todo.
+await db.destroy().catch(() => {});
