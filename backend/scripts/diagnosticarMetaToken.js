@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { db } from '../db/connection.js';
 import { subscriptionState } from '../services/metaLeadReconciliationService.js';
 
@@ -113,8 +116,51 @@ console.log(`   META_PAGE_ID            ${process.env.META_PAGE_ID || '(sin defi
 console.log(`   META_APP_ID             ${process.env.META_APP_ID || '(sin definir — no se puede distinguir NUESTRA app de otra suscrita)'}`);
 
 if (!TOKEN) {
-  console.log('\n❌ No hay token configurado. Sin eso no hay nada que diagnosticar:');
-  console.log('   definí META_PAGE_ACCESS_TOKEN en el .env del servidor y volvé a correr esto.');
+  /*
+   * «No hay token» dicho a secas manda a buscar en el sitio equivocado.
+   *
+   * Un script lanzado a mano por SSH lee el `.env`; la app en producción la
+   * arranca Passenger, que además le inyecta las variables configuradas en el
+   * panel del hosting. Las dos fuentes son distintas y pueden discrepar, y eso
+   * produce justo el caso que más confunde: la pantalla de Conciliación
+   * devuelve un error DE Meta —o sea que el servidor sí tiene token— mientras
+   * esto dice que no hay ninguno. Por eso se imprime QUÉ archivo se leyó y si
+   * la variable está ausente o presente pero vacía: son dos cosas distintas y
+   * se arreglan distinto.
+   */
+  const envPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../.env');
+  const existe = fs.existsSync(envPath);
+  let declarada = null;
+  if (existe) {
+    try {
+      const linea = fs.readFileSync(envPath, 'utf8')
+        .split(/\r?\n/)
+        .find((fila) => fila.trim().startsWith('META_PAGE_ACCESS_TOKEN='));
+      declarada = linea ? (linea.split('=').slice(1).join('=').trim().length > 0) : null;
+    } catch {
+      declarada = null;
+    }
+  }
+
+  console.log('\n❌ Este script no ve ningún token. Antes de tocar nada, dónde miró:\n');
+  console.log(`   Archivo .env   ${envPath}`);
+  console.log(`                  ${existe ? 'existe' : 'NO existe'}`);
+  if (existe) {
+    console.log(`   La variable    ${declarada === null ? 'no está declarada en ese archivo' : declarada ? 'está declarada y CON valor (entonces el fallo es otro: revisá que no haya comillas ni espacios)' : 'está declarada pero VACÍA'}`);
+  }
+  console.log('\n   Si la pantalla de Conciliación sí devuelve un error de Meta (#190, token inválido…),');
+  console.log('   entonces el servidor SÍ tiene token y lo recibe por otro lado: en Hostinger las');
+  console.log('   variables se cargan desde hPanel > Node.js > Variables de entorno, y Passenger se');
+  console.log('   las pasa al proceso de la app. Un script lanzado a mano por SSH no las hereda.\n');
+  console.log('   Dos salidas:');
+  console.log('   a) Copiá el token desde hPanel y corré esto pasándoselo, sin dejarlo en el historial:');
+  console.log('        read -rs META_PAGE_ACCESS_TOKEN && export META_PAGE_ACCESS_TOKEN');
+  console.log('        node backend/scripts/diagnosticarMetaToken.js');
+  console.log('   b) O tomalo del proceso que ya está corriendo:');
+  console.log('        ps -u $USER -o pid,args | grep -i node');
+  console.log('        export $(tr \'\\0\' \'\\n\' < /proc/<PID>/environ | grep \'^META_PAGE_ACCESS_TOKEN=\')\n');
+  console.log('   Y de paso ya sabés algo: el .env del repo y lo que recibe la app no dicen lo mismo,');
+  console.log('   así que conviene dejar el token en un solo sitio o se va a volver a perder.\n');
   await db.destroy().catch(() => {});
   process.exit(0);
 }
