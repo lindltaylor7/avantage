@@ -1303,6 +1303,18 @@ antes de tocar el arranque de producción.
   escribirlo deja dos leads con el mismo número — justo lo que `findByPhone()` existe para evitar.
   El token tiene que ser de **página**: uno de usuario de sistema pasa el `debug_token` como válido
   y con todos los permisos, pero falla toda llamada de alcance de página (ver `.env.example`).
+  `backend/scripts/diagnosticarMetaToken.js` (solo lee) lo contesta en una corrida: qué TIPO de
+  token hay puesto, cuál de los cuatro permisos falta y qué deja de funcionar sin cada uno, si la
+  **Página** está suscrita a **nuestra** app con el campo `leadgen` —que no es lo mismo que ver
+  `leadgen` marcado en Webhooks > Página dentro de la app: allá se declara a qué campos escucha la
+  app, acá si la Página se los manda— y qué formularios existen contra cuántos leads de cada uno
+  llegaron al CRM. Ese último cruce es el que la pantalla no puede hacer cuando el token falla: sin
+  `pages_manage_ads` solo compara los formularios que YA tienen algún lead, así que uno que nunca
+  entregó ninguno no figura ni como faltante. Ninguna comprobación detiene a las demás —son
+  preguntas independientes y cortar en la primera esconde el dato que explica el resto— y el token
+  no se imprime nunca. Y hay un cuidado que solo se ve al arreglarlo: que `/me/accounts` funcione
+  **prueba** que el token no es de página, así que al poner el correcto `META_PAGE_ID` deja de ser
+  opcional y pasa a ser obligatorio.
   La conciliación contesta además las otras dos mitades de "¿llegaron todos?". **(1) Si Meta está
   avisando**: `checkSubscription()` → `subscriptionState()` lee `/{page_id}/subscribed_apps` y dice
   `conectado | sin_leadgen | sin_apps | desconocido`, porque las cuatro se arreglan distinto. Es la
