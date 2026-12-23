@@ -90,6 +90,12 @@ export const NOTIFICATION_TYPES = [
     description: 'El bot dejó de atender a un lead y lo pasó a una persona.'
   },
   {
+    type: 'lead_resume_due',
+    group: 'Leads sin atender',
+    label: 'Hoy toca retomar a un lead',
+    description: 'El contacto pidió la reunión para esta fecha y el bot no le puede escribir (WhatsApp solo lo permite dentro de las 24 horas de su último mensaje): hay que escribirle o llamarlo.'
+  },
+  {
     type: 'handoff_unattended',
     group: 'Leads sin atender',
     label: 'Lead transferido que sigue esperando',

@@ -172,10 +172,32 @@ const MAYBE_REFUSAL_RE = /\bno\b|\bnop\b|\bnah\b|otro\s+lado|otra\s+parte|otro\s
 const THESIS_PROGRESS_RE = /\bya\s+(?:tengo|cuento\s+con|estoy|termine|culmine|egrese|presente|inscribi|aprobe|me\s+aprobaron|avance)\b.*\b(?:plan|proyecto|tema|titulo|tesis|capitulo|informe|borrador|avance|observacion|jurado|asesor\s+de\s+(?:la\s+)?(?:u|universidad|facultad|tesis)|bachiller|maestria|doctorado|carrera|ciclo|matriz|instrumento|marco|resultados|revision)/;
 const SERIOUS_DECLINE_RE = /no\s+(?:me\s+interesa|gracias|necesito|quiero|deseo)|ya\s+no\b|otro\s+lado|otra\s+parte|contrate|consegui|ya\s+tengo\s+(?:a\s+)?(?:quien|alguien|otr[oa]|un\s+asesor\b(?!\s+de)|asesor\b(?!\s+de))/;
 
+/**
+ * Las otras formas de contar el avance, sin el "ya tengo…" delante, y de pedir
+ * que se lo hagamos. El 20/12 dos personas escribieron "ya avancé" y "me
+ * enviaron las observaciones", se les contestó "No te escribo más", y tuvieron
+ * que insistir con "quiero que lo realicen".
+ */
+const STILL_NEEDS_HELP_RE = /\b(?:avance|avanzad[oa]|avanzando|he\s+avanzado|observaciones|observaron|me\s+falta\w*|nos\s+falta\w*|quiero\s+que\s+(?:lo|la|los|las|me|ustedes)|quisiera\s+que\s+(?:lo|la|los|las|me|ustedes)|necesito\s+(?:ayuda|apoyo|que))\b/;
+const SOLVED_ELSEWHERE_RE = /\bcon\s+otr[oa]s?\b|\bpor\s+mi\s+cuenta\b|\bya\s+no\b/;
+
 export function describesThesisProgress(text) {
   const clean = normalize(text);
   if (!clean || clean.length > 300 || SERIOUS_DECLINE_RE.test(clean)) return false;
-  return THESIS_PROGRESS_RE.test(clean);
+  if (THESIS_PROGRESS_RE.test(clean)) return true;
+  return STILL_NEEDS_HELP_RE.test(clean) && !SOLVED_ELSEWHERE_RE.test(clean);
+}
+
+/**
+ * ¿El rechazo está dicho con todas las letras? Es lo único que habilita a
+ * despedirse: cerrarle la conversación a alguien interesado cuesta el lead, y
+ * preguntarle una vez de más a quien se iba no cuesta nada. Lo que solo el LLM
+ * leyó como rechazo se pregunta antes (ver `_closedAfterRefusal`).
+ */
+const EXPLICIT_REFUSAL_RE = /otro\s+lado|otra\s+parte|otro\s+sitio|por\s+mi\s+cuenta|\bdeja(?:lo|me)?\s+(?:asi|ahi)|dejemoslo|olvidalo|\bno\s+gracias|gracias\s*,?\s*(?:pero\s+)?no\b|no\s+(?:me|nos)\s+interesa|\bya\s+no\s+(?:me|quiero|deseo|necesito|gracias|lo)|que\s+no\s*$|ya\s+(?:consegui|contrate|encontre|resolvi)|mejor\s+lo\s+dejo|\blo\s+dejo\s+(?:ahi|asi)|no\s+me\s+(?:escrib|llam|molest)\w*|con\s+otr[oa]\s+(?:asesor|empresa|persona)/;
+
+export function isExplicitRefusal(text) {
+  return saysNotInterested(text) || EXPLICIT_REFUSAL_RE.test(normalize(text));
 }
 
 export function mayBeRefusal(text) {

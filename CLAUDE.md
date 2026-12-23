@@ -3795,6 +3795,35 @@ antes de tocar el arranque de producción.
   `findUniversityMentions()` contesta otra pregunta —"¿de qué universidades habla este mensaje?"— y
   es la que usa la corrección: "No es la pontificia / Es la Sapientiae" nombra DOS, y quedarse con la
   primera es volver a guardar justo la que el contacto descartó.
+- **El bot conoce a la persona antes de ofrecerle la reunión, y no se despide de quien no se fue**
+  (hallazgos de diciembre de 2026; pruebas en `botScheduleGuards.test.js`). Cinco reglas:
+  (1) mientras falte la carrera, la universidad o el tema, `priceAnchor()` contesta el costo —sin
+  número ni rango, eso no cambió— y cierra con **esa pregunta**, no con «¿Coordinamos?» (66% sin
+  responder contra 33%); el formulario que llega sin carrera o universidad las pregunta antes del
+  `warmupAsk`. (2) **Solo un rechazo con todas las letras despide** (`isExplicitRefusal()`): lo que
+  únicamente el LLM leyó como rechazo se pregunta una vez (`_askStillInterested()`), y ahí se suelta
+  el horario pendiente para que el «sí» no reserve una reunión que nadie aceptó. `detectRefusal()`
+  recibe lo último que dijo el bot. (3) El ciclo se pregunta junto con «¿ya egresaste?», nunca a
+  quien tiene capítulos u observaciones (`hasAdvancedThesis()`), y «ya terminé» se lee con reglas
+  (`academicStatusFromReply()`). (4) Cada dato se pide **dos veces como máximo**
+  (`askedQuestions.js`): la cuenta sale del hilo real, y lo agotado queda en `answers.__askSpent` y
+  deja de frenar la reunión. (5) «Después de Navidad», «la próxima semana» son un **límite** y no un
+  día (`schedulingDates.js`, `answers.__notBefore`): no se ofrece nada anterior.
+- **La agenda del bot sigue abierta hoy y dos días más** (`WHATSAPP_BOOKING_MAX_DAYS_AHEAD`, decisión
+  del equipo del 23/12/2026: se evaluó ampliarla y se dejó así). Lo que se pide para más adelante se
+  anota (`__resumeOn`, sesión `completed`/`pospuesto`) y el barrido lo retoma ese día
+  (`_resumeParkedContacts()`): escribe el bot si la ventana de 24 h de WhatsApp sigue abierta, y si
+  no —lo normal— sale el aviso `lead_resume_due` al equipo.
+- **Todo horario que ofrece el bot sale de `_upcomingSlots()`, `_slotsNearTime()` y
+  `_slotsForDate()`**, nunca de `bookingPool` directo: ahí se descarta lo que ya pasó, lo que cae
+  fuera de la agenda abierta y lo anterior al `__notBefore`. Qué está ocupado se cruza en
+  `filterAgainstCalendar()` contra Google **y** contra `scheduled_meetings` (una reunión manual puede
+  vivir en el calendario de otro); un día completo marcado como ocupado tapa el día, y no ocupan los
+  eventos «disponible» ni las invitaciones rechazadas. Un horario ya mostrado se vuelve a comprobar
+  antes de pedir su confirmación y antes de repetir la lista (`filterStillFree()`), y al reservar se
+  aparta un minuto (`#hold`) para que dos contactos no tomen la misma hora a la vez — ese apartado es
+  de cada proceso. Refrescar la lista **sin volver a mostrarla** está prohibido: cambiaría qué horario
+  es cada número de la que el contacto tiene en pantalla.
 - **El ritmo con el que contesta el bot es parte del producto.** `nextSendAt()` decide cuándo sale
   cada mensaje: la espera normal es el mínimo antispam configurado
   (`whatsapp_bot_settings.message_gap_seconds`) o lo que tardaría alguien en teclear ese texto

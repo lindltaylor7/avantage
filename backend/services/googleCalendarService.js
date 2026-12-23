@@ -48,6 +48,46 @@ const LIMA_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
 });
 
+/**
+ * Los ratos ocupados que salen de los eventos de Google.
+ *
+ * Un evento de DÍA COMPLETO marcado como ocupado (vacaciones, "fuera de la
+ * oficina") tapa el día: antes se ignoraban todos, así que a un asesor de
+ * vacaciones se le seguían ofreciendo sus horas. Los que Google marca como
+ * "disponible" —el valor de fábrica de un día completo: feriados, cumpleaños,
+ * las entregas que escribe el panel— no ocupan a nadie, y tampoco la
+ * invitación que el propio asesor rechazó.
+ */
+export function busyPeriodsFromEvents(events = []) {
+  const at = (point) => (point?.dateTime
+    ? new Date(point.dateTime).getTime()
+    : (point?.date ? new Date(`${point.date}T00:00:00-05:00`).getTime() : NaN));
+
+  return events
+    .filter((event) => event.status !== 'cancelled' && event.transparency !== 'transparent')
+    .filter((event) => !(event.attendees || []).some((guest) => guest.self && guest.responseStatus === 'declined'))
+    .map((event) => ({ start: at(event.start), end: at(event.end) }))
+    .filter((busy) => Number.isFinite(busy.start) && Number.isFinite(busy.end));
+}
+
+/**
+ * Los ratos ocupados que salen de las reuniones del panel. Si el evento de esa
+ * reunión vino en la consulta manda Google, que sabe si se movió de hora.
+ */
+export function busyPeriodsFromMeetings(meetings = [], events = []) {
+  const inGoogle = new Set(events.map((event) => event.id).filter(Boolean));
+  return meetings
+    .filter((meeting) => !meeting.calendar_event_id || !inGoogle.has(meeting.calendar_event_id))
+    .map((meeting) => ({ start: new Date(meeting.start_time).getTime(), end: new Date(meeting.end_time).getTime() }));
+}
+
+/** ¿El horario semanal del asesor incluye el bloque que empieza en `start`? */
+export function isWithinSchedule(rows = [], start) {
+  const dayOfWeek = (new Date(start.getTime() - LIMA_UTC_OFFSET_MS).getUTCDay() + 6) % 7; // 0 = lunes
+  const hhmm = LIMA_TIME_FORMATTER.format(start);
+  return rows.some((row) => Number(row.day_of_week) === dayOfWeek && String(row.start_time).slice(0, 5) === hhmm);
+}
+
 /** Minutos transcurridos del día (hora de Lima) para un instante dado. */
 function minutesOfDayLima(date) {
   const parts = LIMA_TIME_FORMATTER.formatToParts(date);
@@ -455,18 +495,51 @@ export class GoogleCalendarService {
         timeMin: candidates[0].start.toISOString(),
         timeMax: candidates[candidates.length - 1].end.toISOString(),
         singleEvents: true,
-        orderBy: 'startTime'
+        orderBy: 'startTime',
+        maxResults: 2500
       }));
     } catch (error) {
       await this.handleTokenError(userId, error);
     }
-    const busyPeriods = (data.items || [])
-      .filter((event) => event.status !== 'cancelled' && event.start?.dateTime && event.end?.dateTime)
-      .map((event) => ({ start: new Date(event.start.dateTime).getTime(), end: new Date(event.end.dateTime).getTime() }));
+    const events = data.items || [];
+    const meetings = await this.panelMeetings(userId, candidates[0].start, candidates[candidates.length - 1].end);
+    const busyPeriods = [...busyPeriodsFromEvents(events), ...busyPeriodsFromMeetings(meetings, events)];
 
     return candidates.filter((slot) => !busyPeriods.some((busy) => (
       slot.start.getTime() < busy.end && slot.end.getTime() > busy.start
     )));
+  }
+
+  /**
+   * Las reuniones de este asesor que el PANEL tiene registradas en ese rango.
+   *
+   * Su Google no las tiene todas: una reunión cargada a mano para alguien sin
+   * cuenta conectada se crea en el calendario de quien agenda, y una llamada
+   * puede guardarse sin evento. Mirando solo Google, esa hora se ofrecía como
+   * libre.
+   */
+  async panelMeetings(userId, from, to) {
+    return db('scheduled_meetings')
+      .where({ advisor_user_id: userId })
+      .whereNull('cancelled_at')
+      .where('start_time', '<', to)
+      .where('end_time', '>', from)
+      .select('start_time', 'end_time', 'calendar_event_id');
+  }
+
+  /**
+   * De estos bloques, los que el asesor sigue teniendo abiertos AHORA: dentro
+   * de su horario semanal y sin nada encima. Es la comprobación de un horario
+   * ya ofrecido, que pudo quedar viejo: entre que se mandó la lista y que el
+   * contacto contesta pueden pasar horas, y en ese rato el asesor pudo
+   * ocuparse o cambiar su horario.
+   */
+  async filterOpenSlots(userId, blocks) {
+    const rows = await db('advisor_availability').where({ user_id: userId }).select('day_of_week', 'start_time');
+    const inSchedule = blocks
+      .filter((block) => isWithinSchedule(rows, block.start))
+      .sort((a, b) => a.start - b.start);
+    return this.filterAgainstCalendar(userId, inSchedule);
   }
 
   /**

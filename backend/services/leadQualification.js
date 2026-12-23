@@ -42,6 +42,44 @@ function flatten(value) {
   return String(value || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 }
 
+// "Terminé la carrera", "ya acabé la universidad".
+const FINISHED_STUDIES_RE = /\b(?:termine|acabe|culmine|finalice)\s+(?:toda\s+)?(?:la\s+|mi\s+|mis\s+|los\s+)?(?:carrera|universidad|u\b|estudios|pregrado|ciclos|facultad)/;
+// "Ya terminé" a secas: solo significa eso si se le preguntó por sus estudios.
+const FINISHED_BARE_RE = /\b(?:ya\s+)?(?:termine|acabe|culmine|finalice)\b(?!\s+(?:la|mi|el|de)?\s*(?:tesis|plan|proyecto|capitulo|tema|trabajo))/;
+const NOT_YET_RE = /\b(?:aun|todavia)\s+no\b|\bno\s+(?:soy|he|termine|acabe|culmine|egrese)\b|\b(?:por|casi|antes\s+de|cuando)\s+(?:egres|termin|acab|culmin)/;
+
+/**
+ * El grado que el contacto declaró en SU mensaje, o null.
+ *
+ * De 26 veces que se preguntó "¿en qué ciclo estás?", al menos 12 contestaron
+ * "ya terminé" o "soy bachiller". Se lee con reglas además de lo que extraiga
+ * el LLM porque de esto depende no volver a preguntarlo. `answeringStudies`:
+ * se le acababa de preguntar si sigue estudiando, y ahí "ya terminé" alcanza.
+ */
+export function academicStatusFromReply(message, { answeringStudies = false } = {}) {
+  const text = flatten(message);
+  if (!text || text.length > 200 || NOT_YET_RE.test(text)) return null;
+  if (/\b(?:soy|ya\s+soy|estoy\s+como)\s+(?:ya\s+)?(?:magist|titulad|licenciad|bachiller|egresad)/.test(text)) return normalizeAcademicStatus(text);
+  if (/\begrese\b/.test(text) || FINISHED_STUDIES_RE.test(text)) return 'Egresado';
+  if (!answeringStudies) return null;
+  if (/magist|titulad|licenciad|bachiller|egresad/.test(text)) return normalizeAcademicStatus(text);
+  return FINISHED_BARE_RE.test(text) ? 'Egresado' : null;
+}
+
+// Quien ya tiene capítulos, observaciones o la tesis completa pasó por el
+// ciclo que habilita la tesis: preguntárselo es un paso de más.
+const ADVANCED_SITUATIONS = new Set([
+  'Borrador de Tesis (Capítulos 1-3)',
+  'Tesis Completa / En Revisión',
+  'Levantamiento de Observaciones',
+  'Asesoría Estadística / Resultados',
+  'Preparación para Sustentación'
+]);
+
+export function hasAdvancedThesis({ thesisSituation = null, stage = null, need = null } = {}) {
+  return ADVANCED_SITUATIONS.has(thesisSituation) || stage === 'capitulos' || stage === 'final' || need === 'correcciones';
+}
+
 /** "egresada" → "Egresado"; lo que no calce con el catálogo → null. */
 export function normalizeAcademicStatus(value) {
   const text = flatten(value);
@@ -49,7 +87,7 @@ export function normalizeAcademicStatus(value) {
   if (/magist|maestr/.test(text)) return 'Magíster';
   if (/titulad|licenciad/.test(text)) return 'Titulado';
   if (/bachiller/.test(text)) return 'Bachiller';
-  if (/egresad/.test(text)) return 'Egresado';
+  if (/egresad|\begrese\b/.test(text) || FINISHED_STUDIES_RE.test(text)) return 'Egresado';
   if (/estudiante|estudio|cursando|ciclo/.test(text)) return 'Estudiante';
   return null;
 }
@@ -83,7 +121,7 @@ export function isInstitute(institution) {
  * Posgrado (maestría/doctorado) no pasa por el filtro de ciclo: el ciclo es
  * de pregrado.
  */
-export function evaluateQualification({ academicStatus, cycle, university, field, level }) {
+export function evaluateQualification({ academicStatus, cycle, university, field, level, thesisSituation, stage, need }) {
   if (isInstitute(university)) {
     if (!field) return { status: 'missing', ask: 'field' };
     if (!INSTITUTE_ELIGIBLE_FIELD_RE.test(flatten(field))) return { status: 'rejected', reason: 'institute_field' };
@@ -91,7 +129,11 @@ export function evaluateQualification({ academicStatus, cycle, university, field
 
   const isPostgrad = /posgrado|maestr|doctor/i.test(String(level || ''));
   if (academicStatus === 'Estudiante' && !isPostgrad) {
-    if (cycle == null) return { status: 'missing', ask: 'cycle' };
+    if (cycle == null) {
+      return hasAdvancedThesis({ thesisSituation, stage, need })
+        ? { status: 'qualified' }
+        : { status: 'missing', ask: 'cycle' };
+    }
     if (cycle < MIN_ELIGIBLE_CYCLE) return { status: 'rejected', reason: 'low_cycle' };
   }
 

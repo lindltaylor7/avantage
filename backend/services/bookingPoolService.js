@@ -7,6 +7,9 @@ import {
   otherAdvisorsFor
 } from './bookingPool.js';
 
+/** Cuánto se aparta un bloque mientras se crea su evento en Google. */
+const HOLD_MS = 60 * 1000;
+
 /** `booking_advisors` todavía no existe en esta base. */
 function missingTable(error) {
   return error?.code === 'ER_NO_SUCH_TABLE';
@@ -58,6 +61,8 @@ export class BookingPoolService {
      * bloques se guardaron sin closer. Ver `bookingAdvisorFor()`.
      */
     this.fallbackAdvisorId = Number(fallbackAdvisorId) || null;
+    // Bloques que se están reservando en este momento (ver `#hold`).
+    this.holds = new Map();
   }
 
   isConfigured() {
@@ -294,7 +299,67 @@ export class BookingPoolService {
     return this.google.rankFreeSlots(slots || [], preferredTime);
   }
 
+  /**
+   * De unos bloques YA ofrecidos, los que alguien del banco sigue teniendo
+   * libres. Es lo que se comprueba antes de volver a nombrarle un horario al
+   * contacto: la lista vive en su sesión y puede tener horas o días.
+   *
+   * Cada bloque queda a nombre de un closer que lo tiene libre de verdad. Si a
+   * un closer no se le puede preguntar, sus bloques se dan por buenos: la
+   * reserva los vuelve a comprobar.
+   */
+  async filterStillFree(slots = []) {
+    const candidatesOf = (slot) => {
+      const assigned = bookingAdvisorFor(slot, this.fallbackAdvisorId);
+      return [assigned, ...otherAdvisorsFor(slot, assigned)].filter(Boolean);
+    };
+
+    const free = new Map(); // closer → Set de inicios libres, o null si no se sabe
+    await Promise.all([...new Set(slots.flatMap(candidatesOf))].map(async (userId) => {
+      const blocks = slots
+        .filter((slot) => candidatesOf(slot).includes(userId))
+        .map((slot) => ({ start: new Date(slot.startTime), end: new Date(slot.endTime) }));
+      try {
+        const open = await this.google.filterOpenSlots(userId, blocks);
+        free.set(userId, new Set(open.map((block) => block.start.getTime())));
+      } catch (error) {
+        console.warn(`⚠️ [Banco de horas] No se pudo revisar la agenda del closer ${userId}: ${error.message}`);
+        free.set(userId, null);
+      }
+    }));
+
+    return slots.flatMap((slot) => {
+      const candidates = candidatesOf(slot);
+      if (candidates.length === 0) return [slot];
+      const start = new Date(slot.startTime).getTime();
+      const available = candidates.filter((userId) => free.get(userId) === null || free.get(userId).has(start));
+      return available.length ? [{ ...slot, advisorUserId: available[0], advisorCandidates: available }] : [];
+    });
+  }
+
   /* ----------------------------- La reserva ------------------------------- */
+
+  /**
+   * Aparta el bloque mientras se crea su evento. Entre comprobar que está
+   * libre y que Google lo tenga escrito pasa un segundo, y dos contactos que
+   * aceptan la misma hora en ese segundo la veían libre los dos. Vence solo:
+   * después ya manda el evento. Devuelve false si lo apartó otro contacto.
+   */
+  #hold(userId, slot, waId) {
+    const now = Date.now();
+    for (const [key, hold] of this.holds) if (hold.until <= now) this.holds.delete(key);
+
+    const key = `${userId}|${new Date(slot.startTime).getTime()}`;
+    const current = this.holds.get(key);
+    if (current && current.waId !== waId) return false;
+    this.holds.set(key, { waId, until: now + HOLD_MS });
+    return true;
+  }
+
+  /** Suelta el bloque cuando la reserva falló, para que se pueda volver a dar. */
+  releaseHold(userId, slot) {
+    this.holds.delete(`${userId}|${new Date(slot.startTime).getTime()}`);
+  }
 
   /**
    * En qué calendario se crea el evento de este bloque, comprobado contra la
@@ -316,7 +381,7 @@ export class BookingPoolService {
    * evitar una reunión doble, y si no se puede hacer, perder una reunión
    * confirmada es peor. Se sigue con el closer al que se le atribuyó.
    */
-  async resolveAdvisorForBooking(slot) {
+  async resolveAdvisorForBooking(slot, { waId = null } = {}) {
     const elegido = bookingAdvisorFor(slot, this.fallbackAdvisorId);
     if (!elegido) return { advisorUserId: null, advisorName: null, switched: false, reason: 'sin_banco' };
 
@@ -324,11 +389,11 @@ export class BookingPoolService {
 
     const sigueLibre = async (userId) => {
       try {
-        const libres = await this.google.filterAgainstCalendar(userId, [bloque]);
-        return libres.length > 0;
+        const libres = await this.google.filterOpenSlots(userId, [bloque]);
+        return libres.length > 0 && this.#hold(userId, slot, waId);
       } catch (error) {
         console.warn(`⚠️ [Banco de horas] No se pudo comprobar la agenda del closer ${userId} antes de reservar: ${error.message}`);
-        return null; // no se sabe
+        return this.#hold(userId, slot, waId) ? null : false; // null: no se sabe
       }
     };
 

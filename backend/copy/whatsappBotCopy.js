@@ -15,9 +15,18 @@ import { officeCityName } from '../services/officeLocation.js';
  * pasa a conseguir la reunión) — se explica que depende del caso y se pone
  * el peso en agendar la reunión gratuita con el asesor, que es quien lo
  * detalla.
+ *
+ * `pendingQuestion` es el dato que falta para orientarlo. Mientras falte, el
+ * mensaje cierra con ESA pregunta y no con la reunión: ofrecerla antes de
+ * saber nada de la persona dejaba sin contestar al 66%, contra el 33% cuando
+ * se preguntaba la carrera (diciembre de 2026).
  */
-export function priceAnchor(contactName, durationLabel) {
+export function priceAnchor(contactName, durationLabel, pendingQuestion = null) {
   const hello = contactName ? `¡Hola, ${contactName}! ` : '';
+  if (pendingQuestion) {
+    return `${hello}El costo depende de tu carrera y del alcance de tu tesis, así que el número exacto te lo da el asesor 🙌\n\n` +
+      `Para orientarte: ${minusculaInicial(pendingQuestion)}`;
+  }
   // La duración llega desde el panel (`meetingDurationLabel`), no escrita a
   // mano acá: este texto decía "20 min" mientras el panel decía otra cosa, y
   // el lead recibía dos duraciones distintas en la misma conversación.
@@ -128,7 +137,26 @@ export function criticalSignalAck(signal) {
  * No se ofrece reunión en los cierres: el asesor no puede atender esos casos.
  */
 export function askCycle() {
-  return '¿En qué ciclo estás actualmente? 📚';
+  // El ciclo solo tiene sentido para quien sigue estudiando: de 26 veces que
+  // se preguntó a secas, al menos 12 contestaron que ya habían terminado.
+  return '¿Sigues estudiando o ya egresaste? Si sigues, dime en qué ciclo vas 📚';
+}
+
+/**
+ * Pareció una despedida, pero no la dijo con todas las letras. Se contesta con
+ * un sí o un no: el "no" cierra y cualquier otra cosa sigue la conversación.
+ */
+export function confirmStillInterested() {
+  return 'Entiendo 🙌 ¿Quieres que te ayudemos con lo que te falta de tu tesis?';
+}
+
+/**
+ * Pidió la reunión para una fecha que la agenda todavía no abre. Se le dice
+ * qué día se retoma en vez de ofrecerle una fecha anterior a la que puso.
+ */
+export function notedForLater(dayLabel) {
+  return `Claro 🙌 Anoto que prefieres desde ${dayLabel}. Nuestra agenda se abre con pocos días de anticipación, ` +
+    `así que ${dayLabel} te escribimos con los horarios. Si te desocupas antes, escríbeme por aquí.`;
 }
 
 export function askInstituteField() {

@@ -2,6 +2,8 @@ import dotenv from 'dotenv';
 import Anthropic from '@anthropic-ai/sdk';
 import { BOT_PROMPT_DEFAULTS } from './whatsappBotPromptDefaults.js';
 import { THESIS_SITUATIONS } from './leadQualification.js';
+import { isSettled } from './askedQuestions.js';
+import { parseNotBefore } from './schedulingDates.js';
 dotenv.config();
 
 /**
@@ -41,7 +43,10 @@ function cosineSimilarity(vecA, vecB) {
  * a partir de una lista larga de reglas generales.
  */
 function describeMissingPriority(knownAnswers) {
-  const answers = knownAnswers || {};
+  // Un dato que ya se pidió dos veces cuenta como resuelto: no se insiste, lo
+  // completa el asesor (ver `askedQuestions.js`).
+  const known = knownAnswers || {};
+  const answers = Object.fromEntries(['field', 'university', 'problem'].map((key) => [key, isSettled(known, key)]));
   if (!answers.field && !answers.university) return 'su CARRERA y su UNIVERSIDAD, en una sola pregunta. NO marques "ready": true todavía.';
   if (!answers.field) return 'ya sabes su universidad; ahora te falta la CARRERA de su tesis. NO marques "ready": true todavía.';
   if (!answers.university) return 'ya sabes su carrera; ahora te falta la UNIVERSIDAD donde estudia. NO marques "ready": true todavía.';
@@ -190,7 +195,7 @@ const EXPLICIT_DAY_RE = new RegExp(
   'i'
 );
 
-function hasExplicitDayMention(text) {
+export function hasExplicitDayMention(text) {
   return EXPLICIT_DAY_RE.test(String(text || ''));
 }
 
@@ -225,6 +230,8 @@ export function resolveWeekdayDate(text, todayIso) {
   const names = [...new Set(flat.match(new RegExp(`\\b(?:${FLAT_WEEKDAY_NAMES.join('|')})\\b`, 'g')) || [])];
   if (names.length !== 1) return null;
   if (/\b(?:proxima|siguiente|otra)\s+semana\b|\bsubsiguiente\b/.test(flat)) return null;
+  // "Después del lunes" no es el lunes: es un límite, no un día elegido.
+  if (parseNotBefore(text, todayIso)) return null;
 
   const diff = (FLAT_WEEKDAY_NAMES.indexOf(names[0]) - weekdayOfIso(todayIso) + 7) % 7;
   const date = addDaysIso(todayIso, diff);
@@ -973,7 +980,10 @@ Responde ÚNICAMENTE en JSON válido: {"date": "YYYY-MM-DD" o null, "preferredTi
       // Un día nombrado por su nombre se resuelve en código: el modelo se
       // equivoca calculando el día de la semana (ver resolveWeekdayDate).
       const weekdayDate = declined ? null : resolveWeekdayDate(text, todayIso);
-      const date = weekdayDate || (rawDate && hasExplicitDayMention(text) ? rawDate : null);
+      // "Después del 25" no es el 25: una fecha anterior al límite que puso no
+      // es la que pidió.
+      const notBefore = parseNotBefore(text, todayIso);
+      const date = weekdayDate || (rawDate && hasExplicitDayMention(text) && !(notBefore && rawDate < notBefore) ? rawDate : null);
       const preferredTime = typeof parsed.preferredTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.preferredTime) ? parsed.preferredTime : null;
       const normalizedTime = normalizeBusinessHour(preferredTime, text);
       // La precisión se decide sobre el texto original, no sobre lo que

@@ -10,15 +10,18 @@ import { detectProfileCorrection } from './profileCorrection.js';
 import { officeQuestion } from './officeLocation.js';
 import { directSlotPick, partOfDay, PART_ANCHORS, PART_LABELS, readSlotReply } from './slotReply.js';
 import { sanitizeMeetLink } from './googleCalendarService.js';
-import { criticalSignal, describesThesisProgress, isTrustDoubt, isWaitingInMeeting, mayBeRefusal, saysNotInterested } from './leadSignals.js';
+import { criticalSignal, describesThesisProgress, isExplicitRefusal, isTrustDoubt, isWaitingInMeeting, mayBeRefusal, saysNotInterested } from './leadSignals.js';
 import { PRICE_QUESTION_RE, detectIntents, detectUrgency, isReviewableMedia, urgencyAnswerValue } from './botIntent.js';
 import { leadProfilePayload, memoryCompleteness, memorySnapshot, rehydrateAnswers } from './botMemory.js';
 import { coalesceTimeFragments } from './messageFragments.js';
 import * as whatsappBotCopy from '../copy/whatsappBotCopy.js';
-import { evaluateQualification, normalizeAcademicStatus, normalizeCycle, normalizeThesisSituation } from './leadQualification.js';
+import { academicStatusFromReply, evaluateQualification, hasAdvancedThesis, normalizeAcademicStatus, normalizeCycle, normalizeThesisSituation } from './leadQualification.js';
 import { leadHasGraduated, loadSalesFunnelStatuses } from './salesFunnelStage.js';
 import { PHONE_MATCH_KEY_SQL, phoneMatchKey } from './leadService.js';
 import { ycloudBalanceAlert } from './ycloudBalanceAlert.js';
+import { askedData, isSettled, spentAsks, withoutQuestions } from './askedQuestions.js';
+import { addDays, parseNotBefore, respectsNotBefore } from './schedulingDates.js';
+import { hasExplicitDayMention } from './ollamaService.js';
 
 // Motivo que ve el equipo en la notificación de transferencia, por señal
 // crítica detectada (ver `leadSignals.js`). Se redactan desde el punto de
@@ -132,6 +135,11 @@ export function nextSendAt({ now, reserved = 0, configuredGapMs, typingMs }) {
 // del asesor y de su calendario real.
 const MAX_BOOKING_DAYS_AHEAD = Number(process.env.WHATSAPP_BOOKING_MAX_DAYS_AHEAD) || 2;
 const BOOKING_WINDOW_DAYS = MAX_BOOKING_DAYS_AHEAD + 1;
+
+// Cuando el contacto puso un "no antes de", el recorte se hace después de
+// traer los bloques: hay que pedirlos todos, o los de los días que descartó se
+// comerían el tope de la lista.
+const ALL_WINDOW_SLOTS = 500;
 
 // Tope de bloques al consultar TODA la ventana de agenda. Los bloques vienen
 // en orden cronológico y el tope corta los últimos: con uno bajo (era 100) y
@@ -269,10 +277,14 @@ const EXPLICIT_NO_RE = /^(?:(?:por\s*)?(?:ahora|hoy|ahorita)\s*)?no+(?:\s*(?:gra
  * un día digan cosas distintas.
  */
 export function nextDataQuestion(answers = {}) {
-  if (!answers.field && !answers.university) return '¡Perfecto! ¿De qué carrera es tu tesis y en qué universidad estudias?';
-  if (!answers.field) return '¡Perfecto! ¿De qué carrera es tu tesis?';
-  if (!answers.university) return '¡Perfecto! ¿Y en qué universidad estudias?';
-  if (!answers.problem) return '¡Perfecto! ¿Ya tienes un tema para tu tesis o empiezas desde cero?';
+  // Lo que ya se pidió dos veces no se vuelve a pedir: lo completa el asesor
+  // (ver `askedQuestions.js`).
+  const field = isSettled(answers, 'field');
+  const university = isSettled(answers, 'university');
+  if (!field && !university) return '¡Perfecto! ¿De qué carrera es tu tesis y en qué universidad estudias?';
+  if (!field) return '¡Perfecto! ¿De qué carrera es tu tesis?';
+  if (!university) return '¡Perfecto! ¿Y en qué universidad estudias?';
+  if (!isSettled(answers, 'problem')) return '¡Perfecto! ¿Ya tienes un tema para tu tesis o empiezas desde cero?';
   return null;
 }
 
@@ -621,6 +633,21 @@ function formatShortDayLabel(dateStr) {
 function dayLabelWithArticle(dateStr) {
   const label = formatShortDayLabel(dateStr);
   return label === 'hoy' ? label : `el ${label}`;
+}
+
+/** ¿Nombra un día? "Por la mañana" es un momento del día, no el día siguiente. */
+function namesDay(text) {
+  return hasExplicitDayMention(String(text || '').replace(/\b(?:por|en|de)\s+las?\s+ma[ñn]anas?\b/gi, ' '));
+}
+
+/** El último día para el que hay agenda abierta. */
+function bookingHorizon() {
+  return addDays(limaTodayIso(), MAX_BOOKING_DAYS_AHEAD);
+}
+
+/** "el sábado 26 de diciembre", a partir de "YYYY-MM-DD". */
+function longDayLabel(date) {
+  return `el ${LIMA_LONG_DATE_FORMATTER.format(new Date(`${date}T12:00:00-05:00`)).replace(',', '')}`;
 }
 
 function limaTodayIso() {
@@ -1297,7 +1324,10 @@ export function shouldReopenClosedConversation(session, text, now = Date.now()) 
   const answers = typeof session?.answers === 'string' ? JSON.parse(session.answers) : (session?.answers || {});
   if (!['no_interesado', 'pospuesto'].includes(answers.__closedReason)) return false;
   const closedAt = Date.parse(answers.__closedAt || '');
-  if (!Number.isFinite(closedAt) || now - closedAt > REOPEN_CLOSED_WINDOW_MS) return false;
+  // Si pidió que lo retomáramos una fecha, la semana se cuenta desde ese día.
+  const resumeAt = Date.parse(answers.__resumeOn || answers.__resumedOn || '');
+  const since = Math.max(closedAt, Number.isFinite(resumeAt) ? resumeAt : 0);
+  if (!Number.isFinite(closedAt) || now - since > REOPEN_CLOSED_WINDOW_MS) return false;
 
   const clean = normalize(String(text || '').trim()).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!clean || CLOSING_COURTESY_RE.test(clean)) return false;
@@ -1505,7 +1535,18 @@ export function detectRedundantAsk(reply, answers, isFirstTurn = false) {
   if (!isFirstTurn && answers.problem && ASKS_PROBLEM_RE.test(text)) return 'problem';
   if (answers.field && ASKS_FIELD_RE.test(text)) return 'field';
   if (answers.university && ASKS_UNIVERSITY_RE.test(text)) return 'university';
-  return null;
+
+  // Las demás formas de pedir lo mismo ("¿Qué estudias?", "¿De qué trata tu
+  // tesis?"), y los datos que ya se pidieron el máximo de veces.
+  const asked = askedData(text);
+  // "¿Me cuentas tu carrera y universidad?" sabiendo solo una sigue siendo
+  // útil: se corrige únicamente si TODO lo que pide sobra.
+  const redundant = asked.filter((key) => (key === 'cycle'
+    ? !!answers.cycle || hasAdvancedThesis(answers) || (!!answers.academicStatus && answers.academicStatus !== 'Estudiante')
+    : isSettled(answers, key)));
+  if (asked.length === 0 || redundant.length < asked.length) return null;
+  if (isFirstTurn && redundant.every((key) => key === 'problem')) return null;
+  return redundant[0];
 }
 
 function normalize(text) {
@@ -2758,6 +2799,8 @@ export class WhatsappBotService {
     }
 
     const answers = typeof session.answers === 'string' ? JSON.parse(session.answers) : (session.answers || {});
+    // Si se le acaba de preguntar por sus estudios, "ya terminé" es la respuesta.
+    const answeringStudies = !!answers.__resumeFinalize;
     const settings = await this.settingsService.get();
     // Acotado a mensajes desde que arrancó ESTA sesión: si el contacto ya
     // había hablado con Avan antes y alguien reinició la conversación desde
@@ -2767,6 +2810,7 @@ export class WhatsappBotService {
     const history = thread
       .filter((m) => m.body && m.body.trim())
       .map((m) => ({ direction: m.direction, text: m.body }));
+    answers.__askSpent = spentAsks(history);
 
     const lead = await this.leadService.findByPhone(waId);
     // El contacto puede presentarse en CUALQUIER momento, no solo en su primer
@@ -2956,7 +3000,16 @@ export class WhatsappBotService {
     // Lo que dijo sobre cuándo quiere la reunión ("a las 5 hoy") se guarda para
     // no volver a preguntárselo cuando toque elegir día y hora.
     if (result.preferredWhen) answers.__when = result.preferredWhen;
+    // Y si puso un límite ("después de Navidad"), no se le ofrece nada antes.
+    if (result.preferredWhen || result.schedulingIntent) {
+      const today = limaTodayIso();
+      const notBefore = parseNotBefore(result.preferredWhen, today) || parseNotBefore(incomingText, today);
+      if (notBefore) answers.__notBefore = notBefore;
+      else if (namesDay(result.preferredWhen)) delete answers.__notBefore;
+    }
 
+    const declaredStatus = academicStatusFromReply(incomingText, { answeringStudies });
+    if (declaredStatus) extracted.academicStatus = declaredStatus;
     const profileChanged = mergeAcademicProfile(answers, extracted);
 
     await this.updateSession(waId, { answers: JSON.stringify(answers) });
@@ -3011,12 +3064,13 @@ export class WhatsappBotService {
         return this.finalize(waId, answers);
       }
 
-      // Queda constancia de que este turno terminó en una PROPUESTA
-      // ("¿Coordinamos?"): lo que conteste a continuación hay que leerlo como
-      // respuesta a eso, no como un mensaje suelto (ver más abajo).
+      // Todavía falta conocerlo: se le contesta el costo y se le pregunta ESO,
+      // sin ofrecerle la reunión. Un "ok" a continuación se lee como que sigue
+      // la conversación y no como un mensaje suelto (ver más abajo).
       answers.__awaitingYes = 'price_anchor';
       await this.updateSession(waId, { answers: JSON.stringify(answers) });
-      await this.send(waId, whatsappBotCopy.priceAnchor(isFirstTurn ? contactName : null, meetingDurationLabel(settings)));
+      const pendingQuestion = nextDataQuestion(answers).replace(/^¡Perfecto!\s*/, '').replace(/^¿Y\s+(\p{L})/u, (_, letra) => `¿${letra}`);
+      await this.send(waId, whatsappBotCopy.priceAnchor(isFirstTurn ? contactName : null, meetingDurationLabel(settings), pendingQuestion));
       return;
     }
 
@@ -3061,8 +3115,16 @@ export class WhatsappBotService {
         replacement: nextQuestion
       });
 
-      if (nextQuestion) result.reply = nextQuestion;
-      else result.ready = true;
+      // Lo que sí contestaba se conserva; lo que se cambia es la pregunta.
+      const rest = withoutQuestions(result.reply);
+      if (nextQuestion) {
+        result.reply = looksLikeQuestion(incomingText) && rest.length > 30
+          ? `${rest}\n\n${nextQuestion.replace(/^¡Perfecto!\s*/, '')}`
+          : nextQuestion;
+      } else {
+        result.reply = rest;
+        result.ready = true;
+      }
     }
 
     // Pedir la reunión gana sobre cualquier dato que falte: si el contacto ya
@@ -3072,13 +3134,17 @@ export class WhatsappBotService {
     // insistir con más preguntas a alguien que ya dijo "quiero reunirme" es
     // la forma más rápida de perderlo.
     // 'both' cuando no se tiene ninguno de los dos: se piden en un solo mensaje.
-    const missingAcademic = (!answers.field && !answers.university)
+    // Lo que se pidió dos veces sin conseguirlo ya no frena la reunión.
+    const hasField = isSettled(answers, 'field');
+    const hasUniversity = isSettled(answers, 'university');
+    const hasProblem = isSettled(answers, 'problem');
+    const missingAcademic = (!hasField && !hasUniversity)
       ? 'both'
-      : (!answers.field ? 'field' : (!answers.university ? 'university' : null));
+      : (!hasField ? 'field' : (!hasUniversity ? 'university' : null));
     if (result.schedulingIntent) {
       this.logActivity({ type: 'scheduling_fast_track', waId, text: incomingText, when: answers.__when || null });
       await this.finalize(waId, answers);
-    } else if (result.ready && answers.problem && !missingAcademic) {
+    } else if (result.ready && hasProblem && !missingAcademic) {
       // Si el contacto aprovechó el mensaje que completó los datos para
       // preguntar algo ("UNMSM. ¿Cuánto dura la reunión?"), la respuesta va
       // dentro de `result.reply` y se perdería, porque offerScheduling() manda
@@ -3091,7 +3157,7 @@ export class WhatsappBotService {
         await this.send(waId, closingNote);
       }
       await this.finalize(waId, answers);
-    } else if (result.ready && answers.problem && missingAcademic) {
+    } else if (result.ready && hasProblem && missingAcademic) {
       // El LLM quiso cerrar sin todos los datos: se pide el que falte.
       const askMissing = {
         both: 'Perfecto 🙌 Antes de coordinar: ¿de qué carrera es tu tesis y en qué universidad estudias?',
@@ -3121,16 +3187,21 @@ export class WhatsappBotService {
    * que nadie leyó lo que escribió.
    */
   async _sendConversationalReply(waId, reply, answers, history) {
-    const lastBot = [...(history || [])].reverse().find((m) => m.direction === 'outbound')?.text || null;
+    // Contra los últimos mensajes y no solo el anterior: con una respuesta en
+    // el medio, la misma pregunta volvía sin que nada la frenara.
+    const lastBot = [...(history || [])].reverse()
+      .filter((m) => m.direction === 'outbound').slice(0, 4)
+      .find((m) => messageSimilarity(reply, m.text) >= 0.6)?.text || null;
 
-    if (lastBot && messageSimilarity(reply, lastBot) >= 0.6) {
-      const rephrase = !answers.problem
-        ? '¿De qué trataría tu tesis, aunque sea en una frase?'
-        : (!answers.field && !answers.university
-          ? '¿Qué carrera llevas y en qué universidad estudias?'
-          : (!answers.field
-            ? '¿Qué carrera estás llevando?'
-            : (!answers.university ? '¿Y en qué universidad estudias?' : null)));
+    if (lastBot) {
+      const missing = (key) => !isSettled(answers, key);
+      const rephrase = missing('field') && missing('university')
+        ? '¿Qué carrera llevas y en qué universidad estudias?'
+        : (missing('field')
+          ? '¿Qué carrera estás llevando?'
+          : (missing('university')
+            ? '¿Y en qué universidad estudias?'
+            : (missing('problem') ? '¿De qué trataría tu tesis, aunque sea en una frase?' : null)));
 
       this.logActivity({ type: 'redundant_message_suppressed', waId, original: reply, previous: lastBot, replacement: rephrase });
       await this.send(waId, rephrase || reply);
@@ -3220,6 +3291,9 @@ export class WhatsappBotService {
     try {
       const existingLead = await this.leadService.findByPhone(waId);
       if (existingLead) {
+        // La carrera por defecto es para poder evaluar, no un dato: en una
+        // ficha que ya existe solo se escribe la que el contacto dijo.
+        if (!answers.field) delete leadPayload.fieldOfStudy;
         await this.leadService.updateLead(existingLead.id, leadPayload);
       } else {
         await this.leadService.createLead({ ...leadPayload, phone: waId });
@@ -3295,7 +3369,7 @@ export class WhatsappBotService {
 
       // El contacto sale de la sesión: acá no llega como argumento, y de él
       // depende que el banco respete al closer que ya lo venía atendiendo.
-      const [slot] = await this.bookingPool.getUpcomingFreeSlots({ limit: 1, days: BOOKING_WINDOW_DAYS, waId: session.wa_id });
+      const [slot] = await this._upcomingSlots({ limit: 1, days: BOOKING_WINDOW_DAYS, waId: session.wa_id });
       if (!slot) return generic;
 
       if (isWarmup) {
@@ -3354,6 +3428,17 @@ export class WhatsappBotService {
    */
   async startWarmup(waId, answers, settings = null) {
     if (await this._qualificationGate(waId, answers, { askMissing: true })) return;
+
+    // Primero se lo conoce y después se le ofrece la reunión. Si el formulario
+    // no trajo la carrera o la universidad se le preguntan: contestar eso
+    // cuesta menos que decidir una reunión con alguien que no se conoce.
+    if (!isSettled(answers, 'field') || !isSettled(answers, 'university')) {
+      const pending = nextDataQuestion(answers).replace(/^¡Perfecto!\s*/, '').replace(/^¿Y\s+(\p{L})/u, (_, letra) => `¿${letra}`);
+      await this.updateSession(waId, { status: 'active', answers: JSON.stringify(answers) });
+      this.logActivity({ type: 'form_missing_data_asked', waId, pending });
+      await this.send(waId, pending.replace(/\p{L}/u, (letra) => letra.toUpperCase()));
+      return;
+    }
 
     const resolved = settings || await this.settingsService.get();
 
@@ -3728,6 +3813,8 @@ Enlace: ${meeting.meet_link}` : '';
     const reason = answers.__closedReason;
     delete answers.__closedReason;
     delete answers.__closedAt;
+    delete answers.__resumeOn;
+    delete answers.__resumedOn;
     await db('whatsapp_bot_sessions').where({ wa_id: waId }).update({
       status: 'active', nudge_sent_at: null, nudge_count: 0, answers: JSON.stringify(answers), updated_at: db.fn.now()
     });
@@ -4036,7 +4123,11 @@ Enlace: ${meeting.meet_link}` : '';
         throw new Error('Ningún closer del banco de horas puede recibir reuniones (falta conectar su Google Calendar o pintar su horario)');
       }
 
-      const preview = await this.bookingPool.getUpcomingFreeSlots({ limit: 1, days: BOOKING_WINDOW_DAYS, waId });
+      // Ya dijo que antes de esa fecha no puede, y la agenda todavía no llega.
+      const notBefore = await this._notBeforeOf(waId);
+      if (notBefore && notBefore > bookingHorizon()) return await this._parkUntil(waId, notBefore);
+
+      const preview = await this._upcomingSlots({ limit: 1, days: BOOKING_WINDOW_DAYS, waId });
       if (preview.length === 0) throw new Error(`Sin bloques libres en los próximos ${MAX_BOOKING_DAYS_AHEAD} días`);
 
       const session = await this.getSession(waId);
@@ -4175,6 +4266,10 @@ Enlace: ${meeting.meet_link}` : '';
     const { scheduling } = this._readScheduling(session);
     const trimmed = (text || '').trim();
 
+    // Un límite de fecha manda sobre todo lo demás del paso, también si llegó
+    // en una burbuja tardía: ignorarlo es ofrecerle justo lo que no puede.
+    if (await this._handleNotBefore(waId, session, trimmed)) return;
+
     // Burbuja tardía: lo escribió antes de ver la pregunta de este paso (ver
     // `lateBatchNeedsTurn`). Una negativa sí se respeta aunque llegue tarde.
     if (lateBatch && scheduling && !this._isSchedulingRefusal(trimmed) && !lateBatchNeedsTurn(session.status, trimmed)) {
@@ -4302,7 +4397,14 @@ Enlace: ${meeting.meet_link}` : '';
     const restated = live ? (live.restated || 0) : 0;
     const listSentAt = live?.slotsSentAt ? Date.parse(live.slotsSentAt) : 0;
     const listStillVisible = listSentAt > 0 && (Date.now() - listSentAt) < SLOT_LIST_VISIBLE_MS;
-    const restate = (restated >= 1 || listStillVisible) ? (step.restateShort || step.restate) : step.restate;
+    const shortRestate = restated >= 1 || listStillVisible;
+    let restate = shortRestate ? (step.restateShort || step.restate) : step.restate;
+    // Solo si se va a volver a escribir la lista entera: refrescarla sin
+    // mostrarla cambiaría qué horario es cada número de la que tiene a la vista.
+    if (live && !shortRestate && session.status === 'scheduling_time') {
+      await this._refreshShownSlots(waId, live);
+      restate = this._describeSchedulingStep(session.status, live).restate;
+    }
     if (live) {
       live.restated = restated + 1;
       await this.updateSession(waId, { answers: JSON.stringify(current) });
@@ -4434,7 +4536,7 @@ Enlace: ${meeting.meet_link}` : '';
     if (!preferredTime) return slots;
     if (slots.length >= MIN_SLOTS_TO_OFFER) return orderSlotsForDisplay(slots);
 
-    const nearby = await this.bookingPool.getFreeSlotsNearTime(preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
+    const nearby = await this._slotsNearTime(preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
 
     const merged = [...slots];
     for (const slot of nearby) {
@@ -4482,7 +4584,7 @@ Enlace: ${meeting.meet_link}` : '';
         return this._answerAvailabilityConstraint(waId, answers, scheduling, text);
       }
 
-      const ranked = await this.bookingPool.getFreeSlotsNearTime(parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
+      const ranked = await this._slotsNearTime(parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
       const nearSlots = orderSlotsForDisplay(ranked);
       if (nearSlots.length === 0) {
         // Se entendió el pedido (un momento del día, sin fecha concreta) pero
@@ -4498,6 +4600,7 @@ Enlace: ${meeting.meet_link}` : '';
           return true;
         }
         scheduling.deniedTimes = [...(scheduling.deniedTimes || []), parsed.preferredTime];
+        await this._refreshShownSlots(waId, scheduling);
         await this.updateSession(waId, { answers: JSON.stringify(answers) });
         await this.send(
           waId,
@@ -4521,7 +4624,7 @@ Enlace: ${meeting.meet_link}` : '';
     // abajo con la lista nueva.
     const previousSlots = scheduling.slots;
 
-    const slots = await this.bookingPool.getFreeSlotsForDate(date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime, waId });
+    const slots = await this._slotsForDate(date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime, waId });
 
     if (slots.length > 0) {
       // Solo se busca coincidencia exacta con una hora que el contacto DIJO.
@@ -4595,6 +4698,7 @@ Enlace: ${meeting.meet_link}` : '';
     scheduling.deniedDays = [...(scheduling.deniedDays || []), date];
 
     const reason = await this._unavailableDayReason(date, waId);
+    await this._refreshShownSlots(waId, scheduling);
 
     await this.updateSession(waId, { answers: JSON.stringify(answers) });
     await this.send(
@@ -4648,7 +4752,7 @@ Enlace: ${meeting.meet_link}` : '';
     // de darle una negativa: la lista que tenía delante son solo los primeros
     // bloques, no todo lo que hay.
     if (read.fits.length === 0) {
-      const fresh = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
+      const fresh = await this._upcomingSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       const others = orderSlotsForDisplay(fresh.filter((s) => !offered.some((o) => o.startTime === s.startTime)));
 
       if (others.length === 0) {
@@ -4707,11 +4811,9 @@ Enlace: ${meeting.meet_link}` : '';
   async _unavailableDayReason(date, waId = null) {
     const dayLabel = date === limaTodayIso() ? 'hoy' : dayLabelWithArticle(date);
 
-    const [y, m, d] = limaTodayIso().split('-').map(Number);
-    const horizon = new Date(Date.UTC(y, m - 1, d + MAX_BOOKING_DAYS_AHEAD)).toISOString().slice(0, 10);
-    if (date > horizon) return `Todavía no tenemos la agenda abierta para ${dayLabel}.`;
+    if (date > bookingHorizon()) return `Todavía no tenemos la agenda abierta para ${dayLabel}.`;
 
-    const withoutLeadTime = await this.bookingPool.getFreeSlotsForDate(date, { limit: 1, minLeadTimeMinutes: 0, waId });
+    const withoutLeadTime = await this._slotsForDate(date, { limit: 1, minLeadTimeMinutes: 0, waId });
     const hours = Math.round(MIN_BOOKING_LEAD_MINUTES / 60);
 
     return withoutLeadTime.length > 0
@@ -4743,10 +4845,12 @@ Enlace: ${meeting.meet_link}` : '';
    * coordinar y alguien lo revisa.
    */
   async _resolveRefusal(waId, text, fallbackReason) {
-    const { refusing, kind, source } = await this.ollamaService.detectRefusal(text);
+    const { refusing, kind, source } = await this.ollamaService.detectRefusal(text, { stepQuestion: await this._lastBotMessage(waId) });
     this.logActivity({ type: 'refusal_resolved', waId, text, refusing, kind, source });
 
-    if (refusing && kind === 'not_interested') return this.closeAsNotInterested(waId, text);
+    // Un "no" a un horario no es un "no" al servicio: solo se despide a quien
+    // lo dijo con todas las letras; al resto lo ve una persona.
+    if (refusing && kind === 'not_interested' && isExplicitRefusal(text)) return this.closeAsNotInterested(waId, text);
     if (refusing && kind === 'postpone') return this.closeAsPostponed(waId, text);
     return this.handOffToAdvisor(waId, fallbackReason);
   }
@@ -4771,6 +4875,19 @@ Enlace: ${meeting.meet_link}` : '';
    * Devuelve true si ya cerró (el turno no debe continuar).
    */
   async _closedAfterRefusal(waId, text) {
+    // Contesta a "¿Quieres que te ayudemos con lo que te falta?". Solo vale
+    // para el mensaje siguiente: un "no" posterior es de otra pregunta.
+    const { answers } = this._readScheduling(await this.getSession(waId));
+    const askedBefore = !!answers.__refusalAsked;
+    if (answers.__refusalPending) {
+      delete answers.__refusalPending;
+      await this.updateSession(waId, { answers: JSON.stringify(answers) });
+      if (isExplicitNo(text)) {
+        await this.closeAsNotInterested(waId, text);
+        return true;
+      }
+    }
+
     // "No quiero hablar con un bot" y "no quiero que me atienda una máquina"
     // los reconocen LOS DOS regex: el de pedir una persona y el de desinterés
     // (por el "no quiero"). Pedir una persona gana. En la conversación libre el
@@ -4796,7 +4913,7 @@ Enlace: ${meeting.meet_link}` : '';
 
     if (!mayBeRefusal(text)) return false;
 
-    const { refusing, kind, source } = await this.ollamaService.detectRefusal(text);
+    const { refusing, kind, source } = await this.ollamaService.detectRefusal(text, { stepQuestion: await this._lastBotMessage(waId) });
     this.logActivity({ type: 'refusal_checked', waId, text, refusing, kind, source });
     if (!refusing) return false;
 
@@ -4807,9 +4924,220 @@ Enlace: ${meeting.meet_link}` : '';
       return true;
     }
 
-    if (kind === 'postpone') await this.closeAsPostponed(waId, text);
-    else await this.closeAsNotInterested(waId, text);
+    if (kind === 'postpone') {
+      await this.closeAsPostponed(waId, text);
+      return true;
+    }
+
+    // El LLM lo leyó como un rechazo, pero la persona no lo dijo. Se pregunta
+    // una vez antes de despedirse: el 20/12 dos interesados recibieron "No te
+    // escribo más" y tuvieron que insistir.
+    if (!isExplicitRefusal(text) && !askedBefore) {
+      await this._askStillInterested(waId, text);
+      return true;
+    }
+
+    await this.closeAsNotInterested(waId, text);
     return true;
+  }
+
+  /**
+   * Pregunta antes de despedirse. Suelta el horario que estuviera por
+   * confirmarse: el "sí" que conteste es a esta pregunta, y con el bloque
+   * todavía pendiente le reservaría una reunión que no aceptó.
+   */
+  async _askStillInterested(waId, text) {
+    const session = await this.getSession(waId);
+    const { answers, scheduling } = this._readScheduling(session);
+    answers.__refusalAsked = true;
+    answers.__refusalPending = true;
+    const patch = {};
+    if (scheduling && ['scheduling_confirm', 'scheduling_time', 'scheduling_date'].includes(session.status)) {
+      delete scheduling.awaitingConfirm;
+      delete scheduling.lastProposed;
+      patch.status = scheduling.slots?.length ? 'scheduling_time' : 'scheduling_date';
+    }
+    await this.updateSession(waId, { ...patch, answers: JSON.stringify(answers) });
+    this.logActivity({ type: 'refusal_doubt_asked', waId, text });
+    await this.send(waId, whatsappBotCopy.confirmStillInterested());
+  }
+
+  /** Lo último que el bot le dijo: sin eso, un "no" o un "ya avancé" no se entienden. */
+  async _lastBotMessage(waId) {
+    try {
+      const thread = await this.whatsappMessageService.getThread(waId, { limit: 10 });
+      return [...thread].reverse().find((m) => m.direction === 'outbound' && m.body)?.body?.slice(0, 600) || null;
+    } catch {
+      return null; // Es contexto: sin él se decide como antes.
+    }
+  }
+
+  /* --------------------- Horarios: una sola puerta ---------------------- */
+
+  /**
+   * Todo horario que se le ofrece al contacto sale de estos tres métodos, y
+   * acá se cumple lo que vale para todos: que no haya pasado, que caiga dentro
+   * de la agenda abierta y que respete el "no antes de" que haya puesto.
+   * Repartido en cada consulta, alguna se lo saltaba: pedir un día concreto
+   * fuera de la agenda devolvía horarios de ese día.
+   */
+  async _notBeforeOf(waId) {
+    if (!waId || !this.getSession) return null;
+    const { answers } = this._readScheduling(await this.getSession(waId));
+    return answers.__notBefore && answers.__notBefore > limaTodayIso() ? answers.__notBefore : null;
+  }
+
+  async _offerable(waId, limit, fetch) {
+    const notBefore = await this._notBeforeOf(waId);
+    const slots = await fetch(notBefore ? ALL_WINDOW_SLOTS : limit);
+    return (slots || [])
+      .filter((slot) => !slotHasPassed(slot) && respectsNotBefore(slot, notBefore))
+      .slice(0, limit);
+  }
+
+  _upcomingSlots(options) {
+    return this._offerable(options.waId, options.limit, (limit) => this.bookingPool.getUpcomingFreeSlots({ ...options, limit }));
+  }
+
+  _slotsNearTime(preferredTime, options) {
+    return this._offerable(options.waId, options.limit, (limit) => this.bookingPool.getFreeSlotsNearTime(preferredTime, { ...options, limit }));
+  }
+
+  /** De un día que el contacto NOMBRÓ: ahí manda lo que pide ahora, no el límite que puso antes. */
+  async _slotsForDate(date, options) {
+    if (date > bookingHorizon()) return [];
+    const slots = await this.bookingPool.getFreeSlotsForDate(date, options);
+    return (slots || []).filter((slot) => !slotHasPassed(slot));
+  }
+
+  /** ¿Se puede seguir ofreciendo este horario? Ante un fallo, sí: la reserva lo vuelve a comprobar. */
+  async _stillFree(slots) {
+    const current = (slots || []).filter((slot) => !slotHasPassed(slot));
+    if (current.length === 0 || !this.bookingPool?.filterStillFree) return current;
+    try {
+      return await this.bookingPool.filterStillFree(current);
+    } catch (error) {
+      this.logActivity({ type: 'slot_recheck_failed', error: error.message });
+      return current;
+    }
+  }
+
+  /**
+   * Antes de volver a mostrar la lista que ya se mandó, se le quitan los
+   * horarios que se ocuparon desde entonces. Si no queda ninguno se arma otra.
+   */
+  async _refreshShownSlots(waId, scheduling) {
+    const shown = scheduling.slots || [];
+    let slots = await this._stillFree(shown);
+    if (slots.length === 0) {
+      const fresh = await this._upcomingSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
+      slots = spreadSlotsAcrossDays(fresh, FIRST_OFFER_SLOTS, FIRST_OFFER_MAX_PER_DAY);
+    }
+    if (slots.length !== shown.length) this.logActivity({ type: 'shown_slots_refreshed', waId, before: shown.length, after: slots.length });
+    // Sin nada que ofrecer se deja la lista: la reserva comprueba y avisa.
+    if (slots.length > 0) scheduling.slots = slots;
+  }
+
+  /**
+   * "Después de Navidad", "la próxima semana", "a partir del jueves": un
+   * límite, no un día elegido. Se guarda y no se ofrece nada anterior; si cae
+   * fuera de la agenda abierta se anota y se retoma ese día.
+   * Devuelve true si ya respondió.
+   */
+  async _handleNotBefore(waId, session, text) {
+    const { answers, scheduling } = this._readScheduling(session);
+    if (!scheduling) return false;
+
+    const notBefore = parseNotBefore(text, limaTodayIso());
+    if (!notBefore) {
+      // Nombró un día concreto: cambió de idea y el límite ya no corre.
+      if (answers.__notBefore && namesDay(text)) {
+        delete answers.__notBefore;
+        session.answers = JSON.stringify(answers);
+        await this.updateSession(waId, { answers: session.answers });
+      }
+      return false;
+    }
+
+    answers.__notBefore = notBefore;
+    for (const key of ['awaitingConfirm', 'pendingSlot', 'lastProposed', 'slots', 'availableDays', 'availableWindows', 'when']) {
+      delete scheduling[key];
+    }
+    this._clearStepMisses(scheduling);
+    await this.updateSession(waId, { status: 'scheduling_time', answers: JSON.stringify(answers) });
+    this.logActivity({ type: 'not_before_set', waId, text, notBefore });
+
+    if (notBefore > bookingHorizon()) await this._parkUntil(waId, notBefore);
+    else await this.promptForDate(waId);
+    return true;
+  }
+
+  /**
+   * La fecha que pidió todavía no está en la agenda: se le dice qué día se
+   * retoma y la sesión queda en pausa hasta entonces (`_resumeParkedContacts`).
+   */
+  async _parkUntil(waId, date) {
+    const { answers } = this._readScheduling(await this.getSession(waId));
+    delete answers.__scheduling;
+    delete answers.__when;
+    answers.__notBefore = date;
+    answers.__resumeOn = date;
+    answers.__closedAt = new Date().toISOString();
+    answers.__closedReason = 'pospuesto';
+
+    await this.send(waId, whatsappBotCopy.notedForLater(longDayLabel(date)));
+    await this.updateSession(waId, { status: 'completed', answers: JSON.stringify(answers) });
+    this.logActivity({ type: 'lead_parked_until', waId, date });
+  }
+
+  /**
+   * Los contactos que pidieron la reunión para una fecha y esa fecha llegó.
+   *
+   * WhatsApp solo deja escribir libremente dentro de las 24 h del último
+   * mensaje del contacto, así que casi siempre la ventana ya cerró: ahí se le
+   * avisa al equipo para que lo retome. Si sigue abierta, el bot le manda los
+   * horarios.
+   */
+  async _resumeParkedContacts() {
+    const today = limaTodayIso();
+    const parked = await db('whatsapp_bot_sessions')
+      .where({ status: 'completed' })
+      .where('answers', 'like', '%"__resumeOn"%');
+
+    for (const session of parked) {
+      const waId = session.wa_id;
+      const { answers } = this._readScheduling(session);
+      if (!answers.__resumeOn || answers.__resumeOn > today) continue;
+
+      try {
+        // Se marca ANTES de actuar: un fallo no puede repetir el aviso cada
+        // diez minutos.
+        answers.__resumedOn = answers.__resumeOn;
+        delete answers.__resumeOn;
+        await this.updateSession(waId, { answers: JSON.stringify(answers) });
+
+        if (await this.salesFunnelLead(waId) || await this.hasUpcomingMeeting(waId)) continue;
+
+        if (session.bot_enabled && await this.whatsappMessageService.isCustomerWindowOpen(waId)) {
+          await this.reopenClosedConversation(waId, { ...session, answers: JSON.stringify(answers) });
+          await this.offerScheduling(waId, { topic: answers.problem || 'Tema de tesis por definir', email: answers.email || '' });
+          continue;
+        }
+
+        const lead = await this.leadService.findByPhone(waId);
+        await this.alertInternal({
+          waId,
+          type: 'lead_resume_due',
+          title: `Hoy toca retomar a ${firstNameOf(lead?.full_name) || waId}`,
+          body: `Pidió su reunión para esta fecha (${formatShortDayLabel(answers.__resumedOn)}) y se le dijo que hoy se le escribía con los horarios. `
+            + 'El bot no puede escribirle: pasaron más de 24 horas de su último mensaje o está pausado para este contacto. Hay que escribirle o llamarlo.'
+        });
+        this.logActivity({ type: 'lead_resume_alerted', waId });
+      } catch (error) {
+        console.error(`❌ [WhatsApp Bot] No se pudo retomar a ${waId}:`, error.message);
+        this.logActivity({ type: 'lead_resume_failed', waId, error: error.message });
+      }
+    }
   }
 
   /**
@@ -4820,6 +5148,10 @@ Enlace: ${meeting.meet_link}` : '';
    * que el equipo pueda buscarlo más adelante sin que nadie lo llame hoy.
    */
   async closeAsPostponed(waId, text) {
+    // Lo dejó para una fecha: se le toma la palabra en vez de despedirlo.
+    const until = parseNotBefore(text, limaTodayIso());
+    if (until) return this._parkUntil(waId, until);
+
     const session = await this.getSession(waId);
     const answers = typeof session?.answers === 'string' ? JSON.parse(session.answers) : (session?.answers || {});
     delete answers.__scheduling;
@@ -4863,7 +5195,7 @@ Enlace: ${meeting.meet_link}` : '';
    * otro día/hora.
    */
   async promptForDate(waId) {
-    const upcoming = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
+    const upcoming = await this._upcomingSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
     const days = [...new Set(upcoming.map((s) => s.date))].sort();
 
     const { answers, scheduling } = this._readScheduling(await this.getSession(waId));
@@ -4912,7 +5244,7 @@ Enlace: ${meeting.meet_link}` : '';
         const targetDate = explicitDate || (preferredTime ? days[0] : null);
 
         if (targetDate) {
-          const daySlots = await this.bookingPool.getFreeSlotsForDate(targetDate, { limit: SLOTS_TO_OFFER, nearTime: preferredTime, waId });
+          const daySlots = await this._slotsForDate(targetDate, { limit: SLOTS_TO_OFFER, nearTime: preferredTime, waId });
           if (daySlots.length > 0) {
             // Solo se le puede afirmar o negar una hora que él haya dicho: la
             // que el parser dedujo de un "temprano" no es suya.
@@ -5109,8 +5441,8 @@ ${numberedList(fullSlotLabels(offer))}
     // Nombró un día → los horarios de ese día; solo una hora → los más
     // cercanos a esa hora en toda la ventana de agenda.
     let slots = parsed.date
-      ? await this.bookingPool.getFreeSlotsForDate(parsed.date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime, waId })
-      : await this.bookingPool.getFreeSlotsNearTime(parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
+      ? await this._slotsForDate(parsed.date, { limit: SLOTS_TO_OFFER, nearTime: parsed.preferredTime, waId })
+      : await this._slotsNearTime(parsed.preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
 
     let notice = '';
     if (slots.length === 0) {
@@ -5118,7 +5450,7 @@ ${numberedList(fullSlotLabels(offer))}
       // explica y se le ofrece lo que sí hay, en vez de devolverlo al paso del
       // correo como si no hubiera dicho nada.
       notice = parsed.date ? `${await this._unavailableDayReason(parsed.date, waId)} ` : 'Para esa hora ya no nos queda agenda. ';
-      slots = await this.bookingPool.getUpcomingFreeSlots({ limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
+      slots = await this._upcomingSlots({ limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
       if (slots.length === 0) {
         delete answers.__scheduling;
         await this.updateSession(waId, { answers: JSON.stringify(answers) });
@@ -5296,7 +5628,7 @@ ${numberedList(fullSlotLabels(offer))}
     // se guardan para no volver a consultar en cada intento.
     let availableDays = scheduling.availableDays;
     if (!availableDays || availableDays.length === 0) {
-      const upcoming = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
+      const upcoming = await this._upcomingSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       availableDays = [...new Set(upcoming.map((s) => s.date))].sort();
       scheduling.availableDays = availableDays;
     }
@@ -5333,7 +5665,7 @@ ${numberedList(fullSlotLabels(offer))}
     // los días; la confirmación nombra la fecha completa, así que si se
     // refería a otro día lo ve ahí mismo y lo corrige.
     if (!date && preferredTime) {
-      const freeSlots = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
+      const freeSlots = await this._upcomingSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       availableDays = [...new Set(freeSlots.map((s) => s.date))].sort();
       scheduling.availableDays = availableDays;
 
@@ -5369,10 +5701,10 @@ ${numberedList(fullSlotLabels(offer))}
 
     this._clearStepMisses(scheduling);
 
-    const daySlots = await this.bookingPool.getFreeSlotsForDate(date, { limit: SLOTS_TO_OFFER, nearTime: preferredTime, waId });
+    const daySlots = await this._slotsForDate(date, { limit: SLOTS_TO_OFFER, nearTime: preferredTime, waId });
     if (daySlots.length === 0) {
       // Se ocupó la última franja de ese día entre que se propuso y ahora.
-      const fresh = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
+      const fresh = await this._upcomingSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
       scheduling.availableDays = [...new Set(fresh.map((s) => s.date))].sort();
       delete scheduling.availableWindows;
       if (scheduling.availableDays.length === 0) {
@@ -5485,7 +5817,7 @@ ${numberedList(fullSlotLabels(offer))}
       if (await this._answerDayRequestWhileChoosing(waId, answers, scheduling, trimmed)) return;
 
       if (preferredTime) {
-        const ranked = await this.bookingPool.getFreeSlotsNearTime(preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
+        const ranked = await this._slotsNearTime(preferredTime, { limit: SLOTS_TO_OFFER, days: BOOKING_WINDOW_DAYS, waId });
         const nearSlots = orderSlotsForDisplay(ranked);
         if (nearSlots.length > 0) {
           scheduling.slots = nearSlots;
@@ -5508,6 +5840,7 @@ ${numberedList(fullSlotLabels(offer))}
         return;
       }
 
+      await this._refreshShownSlots(waId, scheduling);
       await this.updateSession(waId, { answers: JSON.stringify(answers) });
       await this.send(
         waId,
@@ -5548,17 +5881,18 @@ ${numberedList(fullSlotLabels(offer))}
     if (read.kind === 'yes_without_pick') {
       if (scheduling.askedToPick || !shown.length) return false;
       scheduling.askedToPick = true;
+      await this._refreshShownSlots(waId, scheduling);
       await this.updateSession(waId, { answers: JSON.stringify(answers) });
       this.logActivity({ type: 'slot_pick_requested', waId, text });
       await this.send(waId, `¡Genial! 🙌 ¿Cuál de estos te acomoda? Respóndeme solo con el número:
 
-${numberedList(fullSlotLabels(shown))}`);
+${numberedList(fullSlotLabels(scheduling.slots))}`);
       return true;
     }
 
     let fresh;
     try {
-      fresh = await this.bookingPool.getUpcomingFreeSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
+      fresh = await this._upcomingSlots({ limit: UPCOMING_SLOTS_LIMIT, days: BOOKING_WINDOW_DAYS, waId });
     } catch (error) {
       this.logActivity({ type: 'slot_reply_lookup_failed', waId, text, error: error.message });
       return false;
@@ -5644,6 +5978,9 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
     // También eligió horario en el mismo mensaje: que siga el flujo normal.
     if (/\d/.test(normalize(text).replace(PHONE_MODE_RE, ' '))) return false;
 
+    await this._refreshShownSlots(waId, scheduling);
+    await this.updateSession(waId, { answers: JSON.stringify(answers) });
+
     await this.send(
       waId,
       `Listo, será por llamada telefónica 📞 ¿Qué horario prefieres?\n\n${numberedList(fullSlotLabels(scheduling.slots))}\n\nResponde con el número, o dime otro día u hora.`
@@ -5688,6 +6025,9 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
     if (!scheduling) { await this.updateSession(waId, { status: 'completed' }); return; }
     // Eligió de una lista vieja un horario que ya pasó.
     if (slotHasPassed(slot)) return this._reofferBecauseSlotPassed(waId, slot);
+
+    // No se le pide que confirme un horario que ya se ocupó.
+    if ((await this._stillFree([slot])).length === 0) return this._reofferBecauseSlotTaken(waId, slot);
 
     scheduling.awaitingConfirm = slot;
     delete scheduling.confirmReasked;
@@ -5910,7 +6250,7 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
      * cuando ninguno la tiene libre se vuelve a ofrecer: crear el evento igual
      * sería prometerle una reunión que nadie va a atender.
      */
-    const booking = await this.bookingPool.resolveAdvisorForBooking(slot);
+    const booking = await this.bookingPool.resolveAdvisorForBooking(slot, { waId });
     if (!booking.advisorUserId) {
       this.logActivity({ type: 'slot_taken_before_booking', waId, slot: slot.label, reason: booking.reason });
       return this._reofferBecauseSlotTaken(waId, slot);
@@ -5938,6 +6278,7 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
       });
 
       delete answers.__scheduling;
+      delete answers.__notBefore;
       await this.updateSession(waId, { status: 'completed', answers: JSON.stringify(answers) });
 
       if (lead) {
@@ -6009,6 +6350,7 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
         '\n\nSi no puedes a esa hora, escríbeme por aquí y la movemos. ¡Te esperamos! 🙌'
       );
     } catch (error) {
+      this.bookingPool.releaseHold?.(advisorUserId, slot);
       console.error(`❌ [WhatsApp Bot] Error al agendar la reunión para ${waId}:`, error);
       delete answers.__scheduling;
       await this.updateSession(waId, { answers: JSON.stringify(answers) });
@@ -6416,6 +6758,7 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
     await this._recoverOrphanInbounds(now, isQuietHours);
     await this._followUpStaleHandoffs(now);
     await this._alertUnansweredInbounds(now);
+    if (!isQuietHours) await this._resumeParkedContacts();
   }
 
   /**
