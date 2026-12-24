@@ -1520,7 +1520,10 @@ antes de tocar el arranque de producción.
   el lead a mano; `lead_notes` es la bitácora interna, con fecha y autor de cada apunte— porque
   mezclados no se puede saber si una frase la dijo el contacto o la escribió el equipo, que es la
   diferencia de la que depende poder citarla en un guion. La bitácora se trae en UNA consulta para
-  toda la hoja (`notesByLead` en `#buildLeadTrail`), no una por fila, y sale completa. Las dos dicen
+  toda la hoja (`notesByLead` en `#buildLeadTrail`), no una por fila, y sale completa. Desde el
+  24/12/2026 la bitácora sale además en su propia hoja, «Notas de seguimiento», una fila por nota
+  (`#addFollowUpNotesSheet()`): en la celda no se puede filtrar por autor ni ordenar por fecha. Usa las
+  mismas notas y el mismo `visibleTrail()` que la ruta. Las dos dicen
   `-` cuando están vacías y no «sin dato»: una bitácora vacía no es un dato que falte. (5) **«N.º de
   mensajes del lead»** cuenta sus entrantes y es con lo que se decide si vale la pena abrir su
   conversación: un lead con un solo entrante saludó y se fue. `0` es un cero de verdad; `-` es que no

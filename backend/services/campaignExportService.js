@@ -7,7 +7,8 @@ import {
   LEAD_MESSAGES_SCHEMA_VERSION,
   MESSAGES_IN_BOOK_LIMIT,
   MAX_CELL_CHARS,
-  MESSAGE_TRAIL_FLOOR
+  MESSAGE_TRAIL_FLOOR,
+  splitForCells
 } from './leadMessageTrail.js';
 
 /**
@@ -737,6 +738,27 @@ function leadTrailColumns(currency) {
 }
 
 /**
+ * Las columnas de la hoja "Notas de seguimiento", una fila por nota.
+ *
+ * El id y el teléfono se llaman igual que en "Ruta de leads", que es por donde
+ * se cruzan las dos.
+ */
+function followUpNoteColumns() {
+  return [
+    { header: 'ID del lead', key: 'leadId', width: 12, fmt: TEXT_FMT },
+    { header: 'Lead', key: 'name', width: 30 },
+    { header: 'Teléfono', key: 'phone', width: 18, fmt: TEXT_FMT },
+    { header: 'Fecha y hora', key: 'at', width: 18, fmt: DATETIME_FMT },
+    { header: 'Autor', key: 'author', width: 22 },
+    { header: 'Nota', key: 'text', width: 80 },
+    { header: 'Columna del funnel', key: 'funnelColumn', width: 24 },
+    { header: 'Plataforma', key: 'platform', width: 14 },
+    { header: 'Campaña', key: 'campaignName', width: 38 },
+    { header: 'Anuncio', key: 'adName', width: 38 }
+  ];
+}
+
+/**
  * Las columnas de la hoja "Mensajes", una fila por mensaje.
  *
  * El orden es el que pidió la dirección y es el de una conversación leída de
@@ -1284,6 +1306,7 @@ export class CampaignExportService {
     this.#addReadMeSheet(workbook, report, campaigns, { from, to }, currency, mensajes, aparte, campaignIds);
     this.#addAdAttributionSheet(workbook, campaigns, currency);
     this.#addLeadTrailSheet(workbook, report.leadTrail || [], campaigns, campaignIds, currency);
+    this.#addFollowUpNotesSheet(workbook, report.leadTrail || [], campaigns, campaignIds);
     if (mensajes && !aparte) this.#addMessagesSheet(workbook, mensajes);
     this.#addAdsSheet(workbook, campaigns, currency);
     this.#addAdsetsSheet(workbook, campaigns, currency);
@@ -1447,6 +1470,8 @@ export class CampaignExportService {
         'Se calcula de la fecha de nacimiento de la ficha, que casi nunca está cargada en los leads de anuncio: ahí dice "sin dato". Ni el formulario ni Avan la preguntan. No se deduce de nada.'],
       ['"Notas de la ficha" vs "Notas de la setter"',
         'Dos textos libres y dos columnas. El primero lo escribe el prospecto en el evaluador, el formulario del anuncio (ahí van las respuestas que no calzaron en ningún campo del CRM) o quien carga el lead a mano. El segundo es la bitácora interna, con la fecha y el autor de cada apunte. Mezclados no se podría saber si una frase la dijo el contacto o la escribió el equipo, que es la diferencia de la que depende poder citarla en un guion.'],
+      ['La hoja "Notas de seguimiento"',
+        'Las notas que el equipo escribe en la ficha del lead, desde el Setter Funnel o desde el Funnel de Ventas: una fila por nota, con su fecha y su autor. Son las mismas de la columna "Notas de la setter", separadas para poder filtrarlas. El rango del informe elige los LEADS y no las notas: de cada lead salen todas, y una nota escrita hoy en un lead que entró antes del rango no figura — hay que ampliar el rango.'],
       ['"Calificado" CAMBIÓ de significado el 08/12/2026 (esquema 4)',
         'Decía la marca que pone una PERSONA en la tarjeta (`leads.qualified`), que está vacía en casi todos los leads: la hoja salía con "Sin calificar" en las 596 filas mientras la cabecera del Setter Funnel decía 7%. Eran dos preguntas distintas con el mismo nombre. Ahora dice lo que cuenta el tablero: el lead salió de la bandeja (nuevo / conversación abierta) y nadie lo descartó. La marca de la persona se publica en "Calificado por una persona", con sus tres estados — no se perdió, se mudó. Las series anteriores a esta fecha NO son comparables en esa columna.'],
       ...this.#readMeQualification(report, campaigns, campaignIds),
@@ -1836,6 +1861,51 @@ export class CampaignExportService {
 
     if (sheet.rowCount === 1) {
       sheet.addRow({ name: 'No hay leads en el rango seleccionado.' });
+    }
+    return sheet;
+  }
+
+  /**
+   * Hoja "Notas de seguimiento": una fila por nota de la bitácora del lead.
+   *
+   * "Ruta de leads" ya las publica todas juntas en una celda, pero ahí no se
+   * pueden filtrar por autor ni ordenar por fecha. Sale del MISMO conjunto de
+   * leads (`visibleTrail`) y de las mismas notas ya cargadas, así que las dos
+   * hojas no pueden decir cosas distintas.
+   */
+  #addFollowUpNotesSheet(workbook, leadTrail, campaigns, campaignIds) {
+    const sheet = workbook.addWorksheet('Notas de seguimiento');
+    const columns = followUpNoteColumns();
+    styleSheet(sheet, columns, 2);
+
+    // Un lead con dos contactos en la ruta tiene una sola bitácora.
+    const vistos = new Set();
+    for (const row of visibleTrail(leadTrail, campaigns, campaignIds)) {
+      if (!row.leadId || vistos.has(row.leadId)) continue;
+      vistos.add(row.leadId);
+
+      for (const note of row.setterNotes || []) {
+        for (const text of splitForCells(String(note.body || '').trim())) {
+          sheet.addRow({
+            leadId: asText(row.leadId),
+            name: row.name || '-',
+            phone: asText(row.phone) || 'sin dato',
+            at: toLocalDateTime(note.created_at),
+            author: note.author_name || 'Autor no registrado',
+            text,
+            funnelColumn: row.funnelColumn || '-',
+            platform: row.platform || PLATFORM_FALLBACK,
+            campaignName: row.campaignName || (row.paid ? 'sin dato' : '-'),
+            adName: row.adName || (row.paid ? 'sin dato' : '-')
+          });
+        }
+      }
+    }
+
+    sheet.getColumn('text').alignment = { wrapText: true, vertical: 'top' };
+
+    if (sheet.rowCount === 1) {
+      sheet.addRow({ text: 'Ningún lead del rango seleccionado tiene notas de seguimiento.' });
     }
     return sheet;
   }

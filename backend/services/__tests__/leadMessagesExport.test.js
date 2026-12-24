@@ -429,6 +429,31 @@ test('la bitácora de la setter sale completa, con fecha y autor de cada apunte'
   assert.match(notas, /20\/11\/2026/);
 });
 
+test('la hoja "Notas de seguimiento" trae una fila por nota, sin repetir las de un mismo lead', async () => {
+  // Sin mensajes: las notas no dependen del permiso de las conversaciones.
+  const { workbook } = await build({
+    leadTrail: [leadConFicha(), leadConFicha(), leadConFicha({ leadId: 778, setterNotes: [] })],
+    includeMessages: false
+  });
+  const filas = readSheet(workbook.getWorksheet('Notas de seguimiento'));
+
+  assert.equal(filas.length, 2);
+  assert.deepEqual(filas.map((f) => f.Autor), ['Mishel', 'Edmi']);
+  assert.equal(filas[0]['ID del lead'], '777');
+  assert.equal(filas[0].Lead, 'Lucía Quispe');
+  assert.equal(filas[0].Nota, 'La llamé, no contestó.');
+  // 15:00 UTC = 10:00 en Lima.
+  assert.equal(filas[0]['Fecha y hora'].getHours(), 10);
+});
+
+test('sin ninguna nota la hoja lo dice en vez de salir vacía', async () => {
+  const { workbook } = await build({ leadTrail: [leadConFicha({ setterNotes: [] })], includeMessages: false });
+  const filas = readSheet(workbook.getWorksheet('Notas de seguimiento'));
+
+  assert.equal(filas.length, 1);
+  assert.match(filas[0].Nota, /tiene notas/);
+});
+
 test('sin notas la celda dice "-": una bitácora vacía no es un dato que falte', async () => {
   const { workbook } = await build({
     leadTrail: [leadConFicha({ setterNotes: [], additionalNotes: null })],
