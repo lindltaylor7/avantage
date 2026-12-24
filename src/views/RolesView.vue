@@ -10,6 +10,12 @@
         </p>
       </div>
       <div class="page-header-actions">
+        <button
+          v-if="hasPermission('sessions.manage')"
+          type="button"
+          class="btn-secondary pf-add-btn"
+          @click="openCloseSessions"
+        >🚪 Cerrar todas las sesiones</button>
         <button type="button" class="btn-primary pf-add-btn" @click="openUserModal">+ Nuevo usuario</button>
       </div>
     </header>
@@ -530,6 +536,39 @@
       </div>
     </div>
 
+    <div v-if="showCloseSessions" class="modal-overlay" @click.self="showCloseSessions = false">
+      <div class="modal-content pf-modal pf-modal-narrow">
+        <div class="modal-header">
+          <h3 class="pf-modal-title">🚪 Cerrar todas las sesiones</h3>
+          <button type="button" class="btn-secondary pf-close-btn" @click="showCloseSessions = false">✕ Cerrar</button>
+        </div>
+        <div class="modal-body">
+          <p class="pf-modal-note">
+            Todas las personas del panel tendrán que volver a iniciar sesión, en el navegador y en la app.
+            Quien esté escribiendo algo sin guardar lo pierde.
+          </p>
+          <p class="pf-modal-note">
+            Tu sesión en este navegador sigue abierta; las que tengas en otros dispositivos se cierran.
+            El portal de clientes no se toca.
+          </p>
+          <p v-if="closeSessionsError" class="pf-form-error">{{ closeSessionsError }}</p>
+          <p v-else-if="sessionsClosed" class="pf-form-ok">✔️ Se cerraron todas las sesiones.</p>
+          <div class="pf-modal-actions">
+            <button type="button" class="btn-secondary" @click="showCloseSessions = false">
+              {{ sessionsClosed ? 'Listo' : 'Cancelar' }}
+            </button>
+            <button
+              v-if="!sessionsClosed"
+              type="button"
+              class="btn-primary"
+              :disabled="isClosingSessions"
+              @click="closeAllSessions"
+            >{{ isClosingSessions ? 'Cerrando…' : 'Cerrar todas' }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showUserModal" class="modal-overlay" @click.self="showUserModal = false">
       <div class="modal-content pf-modal pf-modal-narrow">
         <div class="modal-header">
@@ -578,6 +617,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { apiFetch } from '../apiClient.js';
+import { hasPermission, setSession } from '../auth.js';
 
 const AVATAR_HUES = ['#6F8125', '#2E7D46', '#DE754B', '#C85532', '#8A3F28', '#56624A', '#4B5A1C'];
 
@@ -885,6 +925,36 @@ async function openUserPermissions(user) {
     permError.value = err.message;
   } finally {
     permLoading.value = false;
+  }
+}
+
+// -------------------- Cerrar todas las sesiones ----------------------
+
+const showCloseSessions = ref(false);
+const closeSessionsError = ref('');
+const sessionsClosed = ref(false);
+const isClosingSessions = ref(false);
+
+function openCloseSessions() {
+  closeSessionsError.value = '';
+  sessionsClosed.value = false;
+  showCloseSessions.value = true;
+}
+
+async function closeAllSessions() {
+  closeSessionsError.value = '';
+  isClosingSessions.value = true;
+  try {
+    const res = await apiFetch('/api/sessions/revoke-all', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'No se pudieron cerrar las sesiones.');
+    // El token con el que se pidió también quedó cortado: se sigue con el nuevo.
+    setSession(data.token, data.user);
+    sessionsClosed.value = true;
+  } catch (err) {
+    closeSessionsError.value = err.message;
+  } finally {
+    isClosingSessions.value = false;
   }
 }
 

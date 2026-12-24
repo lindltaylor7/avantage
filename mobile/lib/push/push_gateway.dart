@@ -378,6 +378,9 @@ class PushGateway {
   /// después en ese mismo aparato—.
   Future<void> signOut() async {
     final token = _registeredToken;
+    // Se olvida ANTES de avisar: con la sesión ya cerrada la baja recibe un 401,
+    // que vuelve a llamar acá, y con el token puesto sería un bucle.
+    _registeredToken = null;
     _pollTimer?.cancel();
     _pollTimer = null;
     await _tokenRefresh?.cancel();

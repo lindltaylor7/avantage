@@ -92,6 +92,7 @@ import { CollectionService } from './services/collectionService.js';
 import { ClientAccountService } from './services/clientAccountService.js';
 import { buildAttachmentPreview, readImagePreviewBytes, resolveAttachmentKind } from './services/attachmentPreviewService.js';
 import { planWinDeal } from './services/winDeal.js';
+import { sessionService } from './services/sessionService.js';
 import { signToken, requireAuth, requirePermission, requireAnyPermission, signGoogleOAuthState, verifyGoogleOAuthState, signClientToken, requireClientAuth } from './middleware/auth.js';
 
 import { uploadProjectUpdateAttachment, uploadDir, uploadDeliverableAttachment, deliverableDir, uploadFinanceReceipt, uploadFinanceFile, uploadEmailAttachments, uploadSignedContract, uploadAvatar, financeReceiptDir, whatsappMediaDir, campaignAdImageDir, signedContractDir, avatarDir } from './middleware/upload.js';
@@ -485,7 +486,7 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     const user = await userService.getUserWithPermissions(userRow.id);
-    const token = signToken(user);
+    const token = signToken(user, await sessionService.freshVersion());
 
     console.log(`🔐 [Auth] Login exitoso: ${user.email} (${user.role})`);
     res.json({ token, user });
@@ -509,10 +510,11 @@ app.get('/api/auth/me', requireAuth, async (req, res) => {
     // asignado desde Roles—, se emite un token nuevo: si no, el panel mostraba
     // la sección (con los permisos frescos de aquí) y la API respondía 403
     // con los del token viejo. Solo se reemite cuando cambian, para no
-    // alargar la sesión en cada carga.
+    // alargar la sesión en cada carga. Conserva la versión de sesión del token
+    // que lo pide: con la vigente, uno ya cortado podría renovarse.
     const tokenPermissions = [...(req.user.permissions || [])].sort().join(',');
     const currentPermissions = [...(user.permissions || [])].sort().join(',');
-    res.json(tokenPermissions === currentPermissions ? { user } : { user, token: signToken(user) });
+    res.json(tokenPermissions === currentPermissions ? { user } : { user, token: signToken(user, req.user.sv) });
   } catch (error) {
     console.error('❌ Error al obtener el usuario actual:', error);
     res.status(500).json({ error: 'Error al obtener el usuario actual.', details: error.message });
@@ -7533,6 +7535,29 @@ app.put('/api/users/:id/password', requireAuth, requirePermission('roles.manage'
     res.json(result);
   } catch (error) {
     res.status(400).json({ error: error.message || 'Error al restablecer la contraseña.' });
+  }
+});
+
+/**
+ * Cierra las sesiones de TODAS las cuentas del panel, en el navegador y en la
+ * app. No toca el portal de clientes, que es otra sesión.
+ *
+ * Quien lo aprieta recibe un token nuevo y sigue adentro en ese navegador: sus
+ * otros dispositivos sí se cierran. Sin eso, no llegaría a ver si funcionó.
+ */
+app.post('/api/sessions/revoke-all', requireAuth, requirePermission('sessions.manage'), async (req, res) => {
+  try {
+    const user = await userService.getUserWithPermissions(req.user.id);
+    // El permiso se vuelve a mirar en la base: el del token puede tener horas.
+    if (!user?.permissions.includes('sessions.manage')) {
+      return res.status(403).json({ error: 'No tienes permiso para cerrar las sesiones del equipo.' });
+    }
+    const version = await sessionService.revokeAll({ userId: user.id });
+    console.log(`🔐 [Auth] ${user.email} cerró todas las sesiones del panel (versión ${version})`);
+    res.json({ user, token: signToken(user, version) });
+  } catch (error) {
+    console.error('❌ Error al cerrar las sesiones:', error);
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'No se pudieron cerrar las sesiones.' });
   }
 });
 

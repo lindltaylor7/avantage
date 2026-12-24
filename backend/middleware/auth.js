@@ -1,11 +1,13 @@
 import jwt from 'jsonwebtoken';
+import { isSessionCurrent, sessionService } from '../services/sessionService.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '8h';
 
-export function signToken(user) {
+/** `sessionVersion` es la versión de sesión vigente (ver `sessionService.js`). */
+export function signToken(user, sessionVersion = 0) {
   return jwt.sign(
-    { id: user.id, name: user.name, email: user.email, role: user.role, permissions: user.permissions },
+    { id: user.id, name: user.name, email: user.email, role: user.role, permissions: user.permissions, sv: sessionVersion },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES_IN }
   );
@@ -13,8 +15,9 @@ export function signToken(user) {
 
 /**
  * Exige una sesión válida (token JWT) y adjunta el usuario decodificado a req.user.
+ * Vale si la firma es buena, es del panel y no la alcanzó un cierre general.
  */
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
@@ -22,12 +25,33 @@ export function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'No autenticado.' });
   }
 
+  let payload;
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
+    payload = jwt.verify(token, JWT_SECRET);
   } catch (err) {
     return res.status(401).json({ error: 'Sesión inválida o expirada.' });
   }
+
+  // El token del portal de clientes se firma con el mismo secreto y su `id` es
+  // el de otra tabla: aceptado acá, entraría como el usuario del panel que
+  // tenga ese mismo número.
+  if (payload.type === 'client') {
+    return res.status(401).json({ error: 'Sesión inválida.' });
+  }
+
+  let version;
+  try {
+    version = await sessionService.currentVersion();
+  } catch (err) {
+    console.error('❌ [Auth] No se pudo comprobar la sesión:', err.message);
+    return res.status(503).json({ error: 'No se pudo comprobar la sesión. Intenta de nuevo.' });
+  }
+  if (!isSessionCurrent(payload, version)) {
+    return res.status(401).json({ error: 'Un administrador cerró todas las sesiones. Vuelve a iniciar sesión.' });
+  }
+
+  req.user = payload;
+  next();
 }
 
 /**

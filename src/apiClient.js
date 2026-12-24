@@ -20,6 +20,13 @@ export async function apiFetch(url, options = {}) {
   const response = await fetch(url, { ...options, headers });
 
   if (response.status === 401) {
+    // Otra pestaña ya renovó la sesión (o este pedido salió con el token de
+    // antes): borrarla acá sacaría a quien sigue adentro.
+    const stored = localStorage.getItem('auth_token');
+    if (stored && headers['Authorization'] !== `Bearer ${stored}`) {
+      if (authState.token !== stored) window.location.reload();
+      return response;
+    }
     clearSession();
     window.location.href = '/login';
   }

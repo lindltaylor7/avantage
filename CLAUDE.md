@@ -3420,6 +3420,15 @@ antes de tocar el arranque de producción.
   por aviso cada vez que se abre la campana, y el costo de pasarse es un "Ver todo" que despliega
   una línea de más, mientras que el de quedarse corto es un texto recortado sin forma de abrirlo.
   Lo desplegado se olvida al cerrar el menú: es un gesto del momento, no una preferencia.
+- **Cerrar todas las sesiones** (Perfiles, permiso `sessions.manage`, sembrado solo al rol
+  Administrador; `sessionService.js`, `POST /api/sessions/revoke-all`). El JWT es stateless, así que
+  lleva la **versión de sesión** con la que se firmó (`sv`) y cerrar todo es subirla: es el id de la
+  última fila de `session_revocations`. `requireAuth` la compara en cada request con una caché de 5 s.
+  Todo `signToken()` tiene que pasarle la versión, y `/api/auth/me` reemite con la del token que lo
+  pide y **no** con la vigente, o uno ya cortado podría renovarse. Quien aprieta el botón recibe un
+  token nuevo. Borra también `device_tokens` (la app los registra al volver a entrar) y no toca el
+  portal de clientes, cuyo token `requireAuth` rechaza: se firma con el mismo secreto y su `id` es de
+  otra tabla.
 - **RBAC**: `roles` ↔ `permissions` (N:N vía `role_permissions`) ↔ `users` (N:1 vía `role_id`), más
   `user_permissions`, que son las **excepciones de una persona** sobre lo que le da su rol. Los
   permisos efectivos (rol + otorgados − revocados) se resuelven en UN solo sitio
