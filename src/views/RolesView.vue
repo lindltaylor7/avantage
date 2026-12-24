@@ -14,7 +14,7 @@
           v-if="hasPermission('sessions.manage')"
           type="button"
           class="btn-secondary pf-add-btn"
-          @click="openCloseSessions"
+          @click="openCloseSessions(null)"
         >🚪 Cerrar todas las sesiones</button>
         <button type="button" class="btn-primary pf-add-btn" @click="openUserModal">+ Nuevo usuario</button>
       </div>
@@ -181,6 +181,14 @@
                   </button>
                   <button type="button" class="pf-menu-item" @click="openPasswordReset(user)">
                     🔑 Restablecer contraseña
+                  </button>
+                  <button
+                    v-if="hasPermission('sessions.manage')"
+                    type="button"
+                    class="pf-menu-item"
+                    @click="openCloseSessions(user)"
+                  >
+                    🚪 Cerrar sus sesiones
                   </button>
                   <span class="pf-menu-label">Cambiar rol</span>
                   <button
@@ -539,20 +547,25 @@
     <div v-if="showCloseSessions" class="modal-overlay" @click.self="showCloseSessions = false">
       <div class="modal-content pf-modal pf-modal-narrow">
         <div class="modal-header">
-          <h3 class="pf-modal-title">🚪 Cerrar todas las sesiones</h3>
+          <h3 class="pf-modal-title">🚪 {{ sessionsTarget ? 'Cerrar sus sesiones' : 'Cerrar todas las sesiones' }}</h3>
           <button type="button" class="btn-secondary pf-close-btn" @click="showCloseSessions = false">✕ Cerrar</button>
         </div>
         <div class="modal-body">
-          <p class="pf-modal-note">
+          <p v-if="sessionsTarget" class="pf-modal-note">
+            <strong>{{ sessionsTarget.name }}</strong> tendrá que volver a iniciar sesión, en el navegador y
+            en la app. Si está escribiendo algo sin guardar, lo pierde. Puede volver a entrar con su
+            contraseña: para impedírselo, restablécesela.
+          </p>
+          <p v-else class="pf-modal-note">
             Todas las personas del panel tendrán que volver a iniciar sesión, en el navegador y en la app.
             Quien esté escribiendo algo sin guardar lo pierde.
           </p>
-          <p class="pf-modal-note">
+          <p v-if="!sessionsTarget || sessionsTarget.id === authState.user?.id" class="pf-modal-note">
             Tu sesión en este navegador sigue abierta; las que tengas en otros dispositivos se cierran.
             El portal de clientes no se toca.
           </p>
           <p v-if="closeSessionsError" class="pf-form-error">{{ closeSessionsError }}</p>
-          <p v-else-if="sessionsClosed" class="pf-form-ok">✔️ Se cerraron todas las sesiones.</p>
+          <p v-else-if="sessionsClosed" class="pf-form-ok">✔️ {{ sessionsTarget ? `Se cerraron las sesiones de ${sessionsTarget.name}.` : 'Se cerraron todas las sesiones.' }}</p>
           <div class="pf-modal-actions">
             <button type="button" class="btn-secondary" @click="showCloseSessions = false">
               {{ sessionsClosed ? 'Listo' : 'Cancelar' }}
@@ -562,8 +575,8 @@
               type="button"
               class="btn-primary"
               :disabled="isClosingSessions"
-              @click="closeAllSessions"
-            >{{ isClosingSessions ? 'Cerrando…' : 'Cerrar todas' }}</button>
+              @click="closeSessions"
+            >{{ isClosingSessions ? 'Cerrando…' : (sessionsTarget ? 'Cerrar sus sesiones' : 'Cerrar todas') }}</button>
           </div>
         </div>
       </div>
@@ -617,7 +630,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { apiFetch } from '../apiClient.js';
-import { hasPermission, setSession } from '../auth.js';
+import { authState, hasPermission, setSession } from '../auth.js';
 
 const AVATAR_HUES = ['#6F8125', '#2E7D46', '#DE754B', '#C85532', '#8A3F28', '#56624A', '#4B5A1C'];
 
@@ -928,28 +941,35 @@ async function openUserPermissions(user) {
   }
 }
 
-// -------------------- Cerrar todas las sesiones ----------------------
+// -------------------- Cerrar sesiones (todas o las de una persona) ----------------------
 
 const showCloseSessions = ref(false);
+// La persona a la que se le cierran, o `null` si son las de todo el equipo.
+const sessionsTarget = ref(null);
 const closeSessionsError = ref('');
 const sessionsClosed = ref(false);
 const isClosingSessions = ref(false);
 
-function openCloseSessions() {
+function openCloseSessions(user) {
+  openMenuId.value = null;
+  sessionsTarget.value = user ? { id: user.id, name: user.name } : null;
   closeSessionsError.value = '';
   sessionsClosed.value = false;
   showCloseSessions.value = true;
 }
 
-async function closeAllSessions() {
+async function closeSessions() {
   closeSessionsError.value = '';
   isClosingSessions.value = true;
   try {
-    const res = await apiFetch('/api/sessions/revoke-all', { method: 'POST' });
+    const url = sessionsTarget.value
+      ? `/api/users/${sessionsTarget.value.id}/revoke-sessions`
+      : '/api/sessions/revoke-all';
+    const res = await apiFetch(url, { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'No se pudieron cerrar las sesiones.');
-    // El token con el que se pidió también quedó cortado: se sigue con el nuevo.
-    setSession(data.token, data.user);
+    // Si el corte alcanzó también a esta sesión, se sigue con el token nuevo.
+    if (data.token) setSession(data.token, data.user);
     sessionsClosed.value = true;
   } catch (err) {
     closeSessionsError.value = err.message;

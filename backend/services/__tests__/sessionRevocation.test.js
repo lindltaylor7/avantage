@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { requireAuth, signToken, signClientToken } from '../../middleware/auth.js';
-import { sessionService } from '../sessionService.js';
+import { cutFor, sessionService, summariseCuts } from '../sessionService.js';
 
 const ANA = { id: 1, name: 'Ana', email: 'ana@x.pe', role: 'Closer', permissions: [] };
 
@@ -38,4 +38,16 @@ test('no poder leer la versión contesta 503 y no 401: un 401 borra la sesión d
   const r = await pedir(signToken(ANA, 1), async () => { throw new Error('sin base'); });
   assert.equal(r.next, false);
   assert.equal(r.status, 503);
+});
+
+test('el corte de una persona no alcanza a las demás, y el general alcanza a todas', () => {
+  const cuts = summariseCuts([{ user_id: null, version: 2 }, { user_id: 7, version: 5 }]);
+  assert.equal(cutFor(cuts, 7), 5);
+  assert.equal(cutFor(cuts, '7'), 5);
+  assert.equal(cutFor(cuts, 8), 2);
+  // Se firma con el más reciente: si no, quien vuelve a entrar nacería cortado.
+  assert.equal(cuts.latest, 5);
+
+  const despues = summariseCuts([{ user_id: 7, version: 5 }, { user_id: null, version: 9 }]);
+  assert.equal(cutFor(despues, 7), 9);
 });

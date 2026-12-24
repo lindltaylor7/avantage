@@ -3420,10 +3420,11 @@ antes de tocar el arranque de producción.
   por aviso cada vez que se abre la campana, y el costo de pasarse es un "Ver todo" que despliega
   una línea de más, mientras que el de quedarse corto es un texto recortado sin forma de abrirlo.
   Lo desplegado se olvida al cerrar el menú: es un gesto del momento, no una preferencia.
-- **Cerrar todas las sesiones** (Perfiles, permiso `sessions.manage`, sembrado solo al rol
-  Administrador; `sessionService.js`, `POST /api/sessions/revoke-all`). El JWT es stateless, así que
-  lleva la **versión de sesión** con la que se firmó (`sv`) y cerrar todo es subirla: es el id de la
-  última fila de `session_revocations`. `requireAuth` la compara en cada request con una caché de 5 s.
+- **Cerrar sesiones, todas o las de una persona** (Perfiles, permiso `sessions.manage`, sembrado solo al rol
+  Administrador; `sessionService.js`, `POST /api/sessions/revoke-all` y
+  `/api/users/:id/revoke-sessions`). El JWT es stateless, así que
+  lleva la **versión de sesión** con la que se firmó (`sv`) y cerrar es subir la que se exige: es el id de
+  la última fila de `session_revocations` que le toca a esa persona (`user_id` propio, o NULL = todos). `requireAuth` la compara en cada request con una caché de 5 s.
   Todo `signToken()` tiene que pasarle la versión, y `/api/auth/me` reemite con la del token que lo
   pide y **no** con la vigente, o uno ya cortado podría renovarse. Quien aprieta el botón recibe un
   token nuevo. Borra también `device_tokens` (la app los registra al volver a entrar) y no toca el

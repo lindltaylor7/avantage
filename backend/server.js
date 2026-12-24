@@ -7552,11 +7552,33 @@ app.post('/api/sessions/revoke-all', requireAuth, requirePermission('sessions.ma
     if (!user?.permissions.includes('sessions.manage')) {
       return res.status(403).json({ error: 'No tienes permiso para cerrar las sesiones del equipo.' });
     }
-    const version = await sessionService.revokeAll({ userId: user.id });
+    const version = await sessionService.revokeAll({ actorId: user.id });
     console.log(`🔐 [Auth] ${user.email} cerró todas las sesiones del panel (versión ${version})`);
     res.json({ user, token: signToken(user, version) });
   } catch (error) {
     console.error('❌ Error al cerrar las sesiones:', error);
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'No se pudieron cerrar las sesiones.' });
+  }
+});
+
+/**
+ * Lo mismo para UNA cuenta. Quien cierra las suyas propias sigue adentro en
+ * ese navegador, igual que en el cierre general.
+ */
+app.post('/api/users/:id/revoke-sessions', requireAuth, requirePermission('sessions.manage'), async (req, res) => {
+  try {
+    const actor = await userService.getUserWithPermissions(req.user.id);
+    if (!actor?.permissions.includes('sessions.manage')) {
+      return res.status(403).json({ error: 'No tienes permiso para cerrar las sesiones del equipo.' });
+    }
+    const target = await userService.getUserWithPermissions(req.params.id);
+    if (!target) return res.status(404).json({ error: 'Usuario no encontrado.' });
+
+    const version = await sessionService.revokeUser({ userId: target.id, actorId: actor.id });
+    console.log(`🔐 [Auth] ${actor.email} cerró las sesiones de ${target.email} (versión ${version})`);
+    res.json(target.id === actor.id ? { user: actor, token: signToken(actor, version) } : { ok: true });
+  } catch (error) {
+    console.error('❌ Error al cerrar las sesiones del usuario:', error);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'No se pudieron cerrar las sesiones.' });
   }
 });

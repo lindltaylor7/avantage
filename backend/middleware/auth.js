@@ -15,7 +15,7 @@ export function signToken(user, sessionVersion = 0) {
 
 /**
  * Exige una sesión válida (token JWT) y adjunta el usuario decodificado a req.user.
- * Vale si la firma es buena, es del panel y no la alcanzó un cierre general.
+ * Vale si la firma es buena, es del panel y no la alcanzó un cierre.
  */
 export async function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization || '';
@@ -41,13 +41,13 @@ export async function requireAuth(req, res, next) {
 
   let version;
   try {
-    version = await sessionService.currentVersion();
+    version = await sessionService.currentVersion(payload.id);
   } catch (err) {
     console.error('❌ [Auth] No se pudo comprobar la sesión:', err.message);
     return res.status(503).json({ error: 'No se pudo comprobar la sesión. Intenta de nuevo.' });
   }
   if (!isSessionCurrent(payload, version)) {
-    return res.status(401).json({ error: 'Un administrador cerró todas las sesiones. Vuelve a iniciar sesión.' });
+    return res.status(401).json({ error: 'Un administrador cerró esta sesión. Vuelve a iniciar sesión.' });
   }
 
   req.user = payload;
