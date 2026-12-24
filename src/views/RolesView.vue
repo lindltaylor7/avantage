@@ -165,6 +165,11 @@
                     class="pf-tool-chip"
                     title="Esta persona tiene permisos puestos o quitados aparte de su rol"
                   >🧩</span>
+                  <span
+                    v-if="user.has_access_schedule"
+                    class="pf-tool-chip"
+                    title="Esta persona solo puede entrar en su horario de ingreso"
+                  >🕒</span>
                 </div>
               </td>
               <td class="data-mono pf-cell-date">{{ formatDate(user.created_at) }}</td>
@@ -189,6 +194,14 @@
                     @click="openCloseSessions(user)"
                   >
                     🚪 Cerrar sus sesiones
+                  </button>
+                  <button
+                    v-if="hasPermission('sessions.manage')"
+                    type="button"
+                    class="pf-menu-item"
+                    @click="openAccessSchedule(user)"
+                  >
+                    🕒 Horario de ingreso
                   </button>
                   <span class="pf-menu-label">Cambiar rol</span>
                   <button
@@ -579,6 +592,55 @@
             >{{ isClosingSessions ? 'Cerrando…' : (sessionsTarget ? 'Cerrar sus sesiones' : 'Cerrar todas') }}</button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Sin cierre al hacer clic afuera: adentro hay un horario a medio escribir. -->
+    <div v-if="accessUser" class="modal-overlay">
+      <div class="modal-content pf-modal pf-modal-narrow">
+        <div class="modal-header">
+          <h3 class="pf-modal-title">🕒 Horario de ingreso</h3>
+          <button type="button" class="btn-secondary pf-close-btn" @click="accessUser = null">✕ Cerrar</button>
+        </div>
+        <form class="modal-body" @submit.prevent="saveAccessSchedule">
+          <p v-if="accessLoading" class="pf-modal-note">Cargando…</p>
+          <p v-else-if="accessExempt" class="pf-modal-note">
+            <strong>{{ accessUser.name }}</strong> administra el acceso al panel, así que no se le puede limitar
+            el horario: podría no quedar nadie que levante el bloqueo.
+          </p>
+          <template v-else-if="accessReady">
+            <label class="pf-access-toggle">
+              <input v-model="accessLimited" type="checkbox" />
+              Limitar el horario en que <strong>{{ accessUser.name }}</strong> puede entrar
+            </label>
+            <template v-if="accessLimited">
+              <div v-for="day in accessDays" :key="day.label" class="pf-access-day">
+                <label class="pf-access-toggle">
+                  <input v-model="day.on" type="checkbox" /> {{ day.label }}
+                </label>
+                <template v-if="day.on">
+                  <input v-model="day.from" type="time" class="form-input" required :aria-label="`${day.label}, desde`" />
+                  <span>a</span>
+                  <input v-model="day.to" type="time" class="form-input" required :aria-label="`${day.label}, hasta`" />
+                </template>
+                <span v-else class="pf-access-off">Sin ingreso</span>
+              </div>
+              <p class="pf-modal-note">
+                Hora de Lima. Fuera de este horario no puede iniciar sesión y, si ya estaba dentro, se le
+                cierra: lo que tenga sin guardar se pierde. Tampoco le llegan avisos al teléfono.
+              </p>
+            </template>
+            <p v-else class="pf-modal-note">Sin límite: puede entrar cualquier día y a cualquier hora.</p>
+          </template>
+          <p v-if="accessError" class="pf-form-error">{{ accessError }}</p>
+          <p v-else-if="accessSaved" class="pf-form-ok">✔️ Horario guardado.</p>
+          <div class="pf-modal-actions">
+            <button type="button" class="btn-secondary" @click="accessUser = null">Cerrar</button>
+            <button v-if="accessReady && !accessExempt" type="submit" class="btn-primary" :disabled="accessSaving">
+              {{ accessSaving ? 'Guardando…' : 'Guardar' }}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
 
@@ -975,6 +1037,73 @@ async function closeSessions() {
     closeSessionsError.value = err.message;
   } finally {
     isClosingSessions.value = false;
+  }
+}
+
+// -------------------- Horario de ingreso de una persona ----------------------
+
+const WEEK = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+
+const accessUser = ref(null);
+const accessDays = ref([]);
+const accessLimited = ref(false);
+const accessExempt = ref(false);
+const accessLoading = ref(false);
+// Solo con lo guardado a la vista se puede guardar: si la lectura falló, el
+// formulario diría «sin límite» y guardarlo borraría el horario que había.
+const accessReady = ref(false);
+const accessSaving = ref(false);
+const accessSaved = ref(false);
+const accessError = ref('');
+
+async function openAccessSchedule(user) {
+  openMenuId.value = null;
+  const target = { id: user.id, name: user.name };
+  accessUser.value = target;
+  accessReady.value = false;
+  accessExempt.value = false;
+  accessSaved.value = false;
+  accessError.value = '';
+  accessLoading.value = true;
+  try {
+    const res = await apiFetch(`/api/users/${target.id}/access-schedule`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'No se pudo leer el horario de ingreso.');
+    if (accessUser.value?.id !== target.id) return;
+    accessExempt.value = data.exempt;
+    accessLimited.value = !!data.days;
+    accessDays.value = WEEK.map((label, i) => {
+      const range = data.days?.[i];
+      // Sin horario guardado se propone la semana de oficina.
+      return { label, on: data.days ? !!range : i < 5, from: range?.from || '08:00', to: range?.to || '18:00' };
+    });
+    accessReady.value = true;
+  } catch (err) {
+    if (accessUser.value?.id === target.id) accessError.value = err.message;
+  } finally {
+    if (accessUser.value?.id === target.id) accessLoading.value = false;
+  }
+}
+
+async function saveAccessSchedule() {
+  const { id } = accessUser.value;
+  accessError.value = '';
+  accessSaved.value = false;
+  accessSaving.value = true;
+  try {
+    const days = accessLimited.value
+      ? accessDays.value.map((d) => (d.on ? { from: d.from, to: d.to } : null))
+      : null;
+    const res = await apiFetch(`/api/users/${id}/access-schedule`, { method: 'PUT', body: JSON.stringify({ days }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'No se pudo guardar el horario de ingreso.');
+    const row = users.value.find((u) => u.id === id);
+    if (row) row.has_access_schedule = !!data.days;
+    accessSaved.value = true;
+  } catch (err) {
+    accessError.value = err.message;
+  } finally {
+    accessSaving.value = false;
   }
 }
 
@@ -1879,6 +2008,27 @@ onBeforeUnmount(() => {
   width: auto;
   padding: 0 1.1rem;
   height: 40px;
+}
+
+.pf-access-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+}
+
+.pf-access-day {
+  display: grid;
+  grid-template-columns: 7rem 1fr auto 1fr;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.6rem;
+}
+
+.pf-access-off {
+  grid-column: 2 / -1;
+  color: var(--text-muted);
+  font-size: 0.82rem;
 }
 
 .pf-modal-actions {

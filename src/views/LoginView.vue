@@ -69,7 +69,9 @@ const route = useRoute();
 
 const email = ref('');
 const password = ref('');
-const errorMessage = ref('');
+// Por qué se cerró la sesión anterior, si la cerró el servidor (ver apiClient).
+const errorMessage = ref(sessionStorage.getItem('login_notice') || '');
+sessionStorage.removeItem('login_notice');
 const isSubmitting = ref(false);
 
 async function handleLogin() {

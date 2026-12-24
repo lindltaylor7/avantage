@@ -2,11 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { requireAuth, signToken, signClientToken } from '../../middleware/auth.js';
+import { accessScheduleService } from '../accessScheduleService.js';
 import { cutFor, sessionService, summariseCuts } from '../sessionService.js';
 
 const ANA = { id: 1, name: 'Ana', email: 'ana@x.pe', role: 'Closer', permissions: [] };
 
-async function pedir(token, version) {
+async function pedir(token, version, blockedBy = null) {
+  accessScheduleService.blockedBy = async () => blockedBy;
   sessionService.currentVersion = typeof version === 'function' ? version : async () => version;
   const req = { headers: { authorization: `Bearer ${token}` } };
   const out = { status: 200, next: false, req };
@@ -38,6 +40,13 @@ test('no poder leer la versión contesta 503 y no 401: un 401 borra la sesión d
   const r = await pedir(signToken(ANA, 1), async () => { throw new Error('sin base'); });
   assert.equal(r.next, false);
   assert.equal(r.status, 503);
+});
+
+test('fuera de su horario, una sesión ya abierta también queda afuera', async () => {
+  const r = await pedir(signToken(ANA, 1), 1, Array(7).fill(null));
+  assert.equal(r.next, false);
+  assert.equal(r.status, 401);
+  assert.match(r.body.error, /horario de ingreso/);
 });
 
 test('el corte de una persona no alcanza a las demás, y el general alcanza a todas', () => {

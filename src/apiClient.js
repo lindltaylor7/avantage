@@ -27,6 +27,10 @@ export async function apiFetch(url, options = {}) {
       if (authState.token !== stored) window.location.reload();
       return response;
     }
+    // El motivo se muestra en el login: sin él, quedar afuera por horario
+    // parece una falla del panel.
+    const { error } = await response.clone().json().catch(() => ({}));
+    if (error) sessionStorage.setItem('login_notice', error);
     clearSession();
     window.location.href = '/login';
   }

@@ -1,4 +1,6 @@
 import jwt from 'jsonwebtoken';
+import { accessScheduleService } from '../services/accessScheduleService.js';
+import { blockedMessage } from '../services/accessSchedule.js';
 import { isSessionCurrent, sessionService } from '../services/sessionService.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
@@ -40,14 +42,21 @@ export async function requireAuth(req, res, next) {
   }
 
   let version;
+  let blockedBy;
   try {
     version = await sessionService.currentVersion(payload.id);
+    blockedBy = await accessScheduleService.blockedBy(payload);
   } catch (err) {
     console.error('❌ [Auth] No se pudo comprobar la sesión:', err.message);
     return res.status(503).json({ error: 'No se pudo comprobar la sesión. Intenta de nuevo.' });
   }
   if (!isSessionCurrent(payload, version)) {
     return res.status(401).json({ error: 'Un administrador cerró esta sesión. Vuelve a iniciar sesión.' });
+  }
+  // También a quien ya estaba adentro: mirándolo solo en el login, entrar un
+  // minuto antes de la hora de salida daría ocho horas más.
+  if (blockedBy) {
+    return res.status(401).json({ error: blockedMessage(blockedBy) });
   }
 
   req.user = payload;

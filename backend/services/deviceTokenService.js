@@ -1,4 +1,5 @@
 import { db } from '../db/connection.js';
+import { accessScheduleService } from './accessScheduleService.js';
 
 /**
  * Los dispositivos a los que se les empuja una notificación.
@@ -122,6 +123,10 @@ export class DeviceTokenService {
       if (userIds.length === 0) return [];
       query.whereIn('user_id', userIds);
     }
+    // Fuera de su horario la app está cerrada: tampoco le suena el teléfono. El
+    // aviso queda en la campana para cuando vuelva a entrar.
+    const fueraDeHorario = await accessScheduleService.blockedUserIds();
+    if (fueraDeHorario.length) query.whereNotIn('user_id', fueraDeHorario);
     return query;
   }
 

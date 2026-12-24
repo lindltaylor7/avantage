@@ -3430,6 +3430,13 @@ antes de tocar el arranque de producción.
   token nuevo. Borra también `device_tokens` (la app los registra al volver a entrar) y no toca el
   portal de clientes, cuyo token `requireAuth` rechaza: se firma con el mismo secreto y su `id` es de
   otra tabla.
+- **Horario de ingreso por persona** (Perfiles → ⋮, mismo permiso `sessions.manage`;
+  `accessSchedule.js` con test, `accessScheduleService.js`, `GET`/`PUT /api/users/:id/access-schedule`,
+  tabla `user_access_schedules`). Sin fila no hay límite. Se aplica en el **login y en cada request**
+  (`requireAuth`): solo en el login, entrar un minuto antes de la salida daría 8 horas más. Es hora de
+  Lima y un rango por día, sin cruzar la medianoche. **No usa `work_schedule`**: aquella la edita su
+  dueño, que se levantaría su propio bloqueo. Quien tiene `sessions.manage` está exento, o podría no
+  quedar nadie que desbloquee. Fuera de horario tampoco sale el push (`activeFcmTokens()`).
 - **RBAC**: `roles` ↔ `permissions` (N:N vía `role_permissions`) ↔ `users` (N:1 vía `role_id`), más
   `user_permissions`, que son las **excepciones de una persona** sobre lo que le da su rol. Los
   permisos efectivos (rol + otorgados − revocados) se resuelven en UN solo sitio

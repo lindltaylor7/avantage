@@ -93,6 +93,8 @@ import { ClientAccountService } from './services/clientAccountService.js';
 import { buildAttachmentPreview, readImagePreviewBytes, resolveAttachmentKind } from './services/attachmentPreviewService.js';
 import { planWinDeal } from './services/winDeal.js';
 import { sessionService } from './services/sessionService.js';
+import { accessScheduleService } from './services/accessScheduleService.js';
+import { blockedMessage, isAccessAdmin, normalizeDays } from './services/accessSchedule.js';
 import { signToken, requireAuth, requirePermission, requireAnyPermission, signGoogleOAuthState, verifyGoogleOAuthState, signClientToken, requireClientAuth } from './middleware/auth.js';
 
 import { uploadProjectUpdateAttachment, uploadDir, uploadDeliverableAttachment, deliverableDir, uploadFinanceReceipt, uploadFinanceFile, uploadEmailAttachments, uploadSignedContract, uploadAvatar, financeReceiptDir, whatsappMediaDir, campaignAdImageDir, signedContractDir, avatarDir } from './middleware/upload.js';
@@ -486,6 +488,10 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     const user = await userService.getUserWithPermissions(userRow.id);
+    // Después de la contraseña: antes, contaría el horario de cualquiera con solo su correo.
+    const blockedBy = await accessScheduleService.blockedBy(user);
+    if (blockedBy) return res.status(403).json({ error: blockedMessage(blockedBy) });
+
     const token = signToken(user, await sessionService.freshVersion());
 
     console.log(`🔐 [Auth] Login exitoso: ${user.email} (${user.role})`);
@@ -7467,8 +7473,8 @@ app.post('/api/permissions', requireAuth, requirePermission('roles.manage'), asy
  */
 app.get('/api/users', requireAuth, requirePermission('roles.manage'), async (req, res) => {
   try {
-    const users = await userService.listUsers();
-    res.json({ users });
+    const [users, schedules] = await Promise.all([userService.listUsers(), accessScheduleService.all()]);
+    res.json({ users: users.map((u) => ({ ...u, has_access_schedule: schedules.has(u.id) })) });
   } catch (error) {
     console.error('❌ Error al obtener usuarios:', error);
     res.status(500).json({ error: 'Error al obtener los usuarios.', details: error.message });
@@ -7580,6 +7586,50 @@ app.post('/api/users/:id/revoke-sessions', requireAuth, requirePermission('sessi
   } catch (error) {
     console.error('❌ Error al cerrar las sesiones del usuario:', error);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'No se pudieron cerrar las sesiones.' });
+  }
+});
+
+/**
+ * El horario en que una persona puede usar el panel: siete días, lunes primero,
+ * o `null` si no tiene límite. `exempt` es quien administra el acceso: si se lo
+ * pudiera bloquear, podría no quedar nadie que levante el bloqueo.
+ */
+app.get('/api/users/:id/access-schedule', requireAuth, requirePermission('sessions.manage'), async (req, res) => {
+  try {
+    const target = await userService.getUserWithPermissions(req.params.id);
+    if (!target) return res.status(404).json({ error: 'Usuario no encontrado.' });
+    const schedules = await accessScheduleService.all();
+    res.json({ days: schedules.get(target.id) || null, exempt: isAccessAdmin(target.permissions) });
+  } catch (error) {
+    console.error('❌ Error al leer el horario de ingreso:', error);
+    res.status(500).json({ error: 'No se pudo leer el horario de ingreso.' });
+  }
+});
+
+app.put('/api/users/:id/access-schedule', requireAuth, requirePermission('sessions.manage'), async (req, res) => {
+  try {
+    const actor = await userService.getUserWithPermissions(req.user.id);
+    if (!isAccessAdmin(actor?.permissions)) {
+      return res.status(403).json({ error: 'No tienes permiso para cambiar el horario de ingreso.' });
+    }
+    const target = await userService.getUserWithPermissions(req.params.id);
+    if (!target) return res.status(404).json({ error: 'Usuario no encontrado.' });
+
+    // Ausente no es `null`: un cuerpo mal armado no puede quitar un bloqueo.
+    const days = req.body?.days;
+    if (days === undefined) return res.status(400).json({ error: 'Falta el horario.' });
+    if (days !== null && isAccessAdmin(target.permissions)) {
+      return res.status(409).json({ error: 'A quien administra el acceso no se le puede limitar el horario.' });
+    }
+    if (days !== null) {
+      try { normalizeDays(days); } catch (error) { return res.status(400).json({ error: error.message }); }
+    }
+    const saved = await accessScheduleService.set(target.id, days, { actorId: actor.id });
+    console.log(`🔐 [Auth] ${actor.email} ${saved ? 'puso' : 'quitó'} el horario de ingreso de ${target.email}`);
+    res.json({ days: saved });
+  } catch (error) {
+    console.error('❌ Error al guardar el horario de ingreso:', error);
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'No se pudo guardar el horario de ingreso.' });
   }
 });
 
