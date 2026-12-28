@@ -247,12 +247,10 @@
             <button type="submit" class="btn-primary deliverable-submit" :disabled="!deliverableForm.title.trim() || deliverableSaving">
               {{ deliverableSaving ? 'Guardando…' : 'Agregar' }}
             </button>
-            <!-- Acá se planifica QUÉ se entrega y para cuándo. Contra qué cuota
-                 se entrega es del módulo de Entregables: Proyectos no muestra
-                 ni registra nada del cobro (el backend tampoco lo manda). -->
-            <p class="deliverable-hint">
-              El cobro no se toca desde acá: si esta entrega depende de una cuota, se ata en
-              el módulo de Entregables.
+            <p v-if="project?.lead_id" class="deliverable-hint">
+              {{ canLinkIncome
+                ? 'La cuota con la que se cobra se elige en su tarjeta, después de agregarla.'
+                : 'La cuota con la que se cobra la elige quien tiene acceso a Entregables.' }}
             </p>
             <p v-if="deliverableError" class="deliverable-error">⚠️ {{ deliverableError }}</p>
           </form>
@@ -282,7 +280,7 @@
               >
                 <span class="deliverable-card-title">{{ item.title }}</span>
                 <!-- Del cobro, solo si el cliente pagó: es lo que decide si ya
-                     se puede entregar. La cuota y los importes no viajan. -->
+                     se puede entregar. Los importes no viajan. -->
                 <span class="deliverable-card-meta">
                   <span v-if="item.due_date">📅 {{ formatDate(item.due_date) }}</span>
                   <span v-if="item.is_overdue" class="deliverable-tag is-bad">fuera de fecha</span>
@@ -304,6 +302,23 @@
                   <span class="deliverable-bar-fill" :style="{ width: item.task_progress + '%' }"></span>
                 </span>
               </button>
+              <div v-if="canLinkIncome && item.client_payment" class="deliverable-income">
+                <select
+                  v-if="payments.length > 0"
+                  class="task-deliverable-select"
+                  :class="{ 'is-loose': !item.income_id }"
+                  :value="item.income_id || ''"
+                  :disabled="linkingIncomeId === item.id"
+                  :aria-label="`Cuota con la que se cobra ${item.title}`"
+                  @change="linkIncome(item, $event.target)"
+                >
+                  <option value="">Elegir la cuota…</option>
+                  <option v-for="(payment, i) in payments" :key="payment.id" :value="payment.id">
+                    {{ paymentOption(payment, i) }}
+                  </option>
+                </select>
+                <span v-else class="deliverable-hint">El cliente no tiene cuotas registradas en Finanzas.</span>
+              </div>
               <button
                 type="button"
                 class="deliverable-remove"
@@ -941,7 +956,6 @@ const deliverableFilter = ref('all');
 const newTaskDeliverableId = ref('');
 const isImportingPlan = ref(false);
 const showDeliverableForm = ref(false);
-// Sin `incomeId`: desde el proyecto se planifica el trabajo, no el cobro.
 const deliverableForm = reactive({ title: '', dueDate: '' });
 const deliverableSaving = ref(false);
 const deliverableError = ref('');
@@ -951,8 +965,40 @@ const CLIENT_PAYMENT = {
   pagado: { label: 'Pagó', tone: 'is-ok', hint: 'Finanzas verificó el pago: se puede entregar.' },
   en_revision: { label: 'Pago en revisión', tone: '', hint: 'El cliente pagó y Finanzas todavía no lo verifica. No se entrega aún.' },
   no_pagado: { label: 'No pagó', tone: 'is-bad', hint: 'El cliente todavía no paga: no se le entrega.' },
-  sin_cuota: { label: 'Sin cuota', tone: '', hint: 'Falta indicar con qué cuota se cobra, en el módulo de Entregables.' }
+  sin_cuota: { label: 'Sin cuota', tone: '', hint: 'Falta indicar con qué cuota se cobra: sin eso no se puede entregar.' }
 };
+
+/*
+ * Atar la cuota decide si el trabajo se puede entregar, así que pide el mismo
+ * permiso que el módulo de Entregables y no el de ver proyectos.
+ */
+const canLinkIncome = computed(() => hasPermission('deliverables.view'));
+const linkingIncomeId = ref(null);
+const INCOME_STATE = { verificado: 'pagada', pagado: 'pago en revisión', pendiente: 'sin pagar' };
+
+/** Por su posición en el cronograma: el texto `cuota` puede quedar desfasado. */
+function paymentOption(payment, index) {
+  const due = payment.due_date ? ` (${formatDate(payment.due_date)})` : '';
+  return `Cuota ${index + 1} de ${payments.value.length}${due} · ${INCOME_STATE[payment.estado] || payment.estado}`;
+}
+
+async function linkIncome(deliverable, select) {
+  linkingIncomeId.value = deliverable.id;
+  try {
+    const response = await apiFetch(`/api/deliverables/${deliverable.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ incomeId: select.value ? Number(select.value) : null })
+    });
+    if (!response.ok) throw new Error((await response.json()).error || 'No se pudo guardar la cuota.');
+    await fetchDeliverables();
+  } catch (err) {
+    select.value = deliverable.income_id || '';
+    alert('No se pudo guardar la cuota: ' + err.message);
+  } finally {
+    linkingIncomeId.value = null;
+  }
+}
 
 const deliverableById = computed(() => new Map(deliverables.value.map((d) => [d.id, d])));
 
@@ -2800,6 +2846,7 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
 
 .deliverable-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.3rem;
   border: 1px solid var(--border-color);
@@ -2819,8 +2866,11 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
   background: var(--surface-2);
 }
 
+.deliverable-income { order: 1; flex: 1 0 100%; padding: 0 0.8rem 0.7rem; }
+.deliverable-income select { width: 100%; }
+
 .deliverable-card-main {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;

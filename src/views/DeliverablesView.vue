@@ -684,14 +684,14 @@
           <div class="dv-field">
             <label class="dv-label" for="dv-income">¿Se entrega contra alguna cuota?</label>
             <select id="dv-income" v-model="editModal.incomeId" class="dv-input">
-              <option value="">No depende de ninguna cuota</option>
+              <option value="">Sin cuota</option>
               <option v-for="item in editModal.schedule" :key="item.income_id" :value="item.income_id">
                 Cuota {{ item.cuota }} · {{ item.code }} ({{ item.estado }})
               </option>
             </select>
             <p class="dv-help">
-              Elegir una cuota no bloquea nada. Solo sirve para que esta pantalla avise si se
-              entrega antes de que Finanzas confirme el pago, o si ya se cobró y falta entregar.
+              Se podrá entregar cuando Finanzas confirme el pago de esta cuota. Si es el proyecto de
+              un cliente y no eliges ninguna, no se puede entregar.
             </p>
           </div>
 
@@ -755,9 +755,8 @@
           </div>
 
           <p v-if="deliverModal.warnUnpaid" class="dv-sheet-warn">
-            ⚠️ El cliente ya pagó esta cuota, pero Finanzas todavía no la revisó. Se puede
-            registrar igual: va a quedar marcado como <strong>«Entregado sin cobrar»</strong>
-            hasta que la confirmen.
+            ⚠️ Finanzas todavía no confirmó el pago de esta cuota: la entrega no se podrá registrar
+            hasta que lo haga.
           </p>
 
           <p v-if="deliverModal.error" class="dv-sheet-error">⚠️ {{ deliverModal.error }}</p>

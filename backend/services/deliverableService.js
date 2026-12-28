@@ -68,6 +68,8 @@ function forProjectView(deliverable) {
     // la de la cuota, no.
     is_overdue: deliverable.is_overdue,
     client_payment: deliverable.client_payment,
+    // Cuál es la cuota, para el selector de la tarjeta; su importe no viaja.
+    income_id: deliverable.income_id,
     task_total: deliverable.task_total,
     task_done: deliverable.task_done,
     task_progress: deliverable.task_progress

@@ -353,12 +353,12 @@ antes de tocar el arranque de producción.
   tareas del proyecto. Un entregable sin tareas tiene `task_progress: null`, no 0 (`taskProgress()`):
   un plan que recién se arma no es un plan atrasado.
   **Desde Proyectos solo se ve si el cliente pagó** (`client_payment`: `pagado` · `en_revision` ·
-  `no_pagado` · `sin_cuota`, desde el 28/12/2026), porque de eso depende si ya se puede entregar. Ni
-  la cuota atada, ni su código, ni ningún importe. El filtro vive en el servidor (`forProjectView()` en `deliverableService.js`, y la ruta
+  `no_pagado` · `sin_cuota`, desde el 28/12/2026), porque de eso depende si ya se puede entregar. Ningún
+  importe. El filtro vive en el servidor (`forProjectView()` en `deliverableService.js`, y la ruta
   de alta ni siquiera lee `incomeId`), no escondiendo campos en la pantalla: lo que no viaja no se
-  puede filtrar después por error. Atar la cuota es del módulo de Entregables, que es el que tiene
-  el permiso para ver el dinero. Es la misma regla de "en Proyectos no se muestran importes",
-  llevada a la asociación completa.
+  puede filtrar después por error. La cuota se elige en la tarjeta de cada
+  entregable (`PUT /api/deliverables/:id`), nombrada por su posición y vencimiento, y pide
+  `deliverables.view`: de ese vínculo depende que el trabajo se pueda entregar.
 - **La línea de tiempo del proyecto cruza cobros, entregas y avances** (`projectTimeline.js`,
   `GET /api/projects/:id/timeline`, `ProjectTimeline.vue`, con la ubicación en
   `src/projectTimelineLayout.js`). **Sin tabla propia**: son fechas de `deliverables`,
