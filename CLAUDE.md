@@ -3461,6 +3461,10 @@ antes de tocar el arranque de producción.
   Una excepción que repite lo que el rol ya dice **se borra en vez de guardarse**
   (`setUserPermissionOverrides()`): guardada, cambiar de rol a esa persona no cambiaría nada: sus
   permisos viejos quedarían congelados como excepciones.
+  Los permisos se eligen con **un solo selector** (`PermissionPicker.vue`, grupos en
+  `src/permissionGroups.js`) al crear o gestionar un rol y al crear una cuenta; ahí lo que se aparta del
+  rol viaja como `overrides`. Se guarda todo junto: casilla por casilla, dos clics seguidos se pisaban.
+  Un permiso nuevo va también a esos grupos (lo comprueba `permissionGroups.test.js`).
   La lista de permisos del seed `001_init_rbac.js` tiene que ser la misma que arman las migraciones:
   ese seed **borra** `permissions` y la reescribe, así que una lista corta deja una base recién
   sembrada sin Finanzas ni Contratos aunque sus migraciones ya hayan corrido.

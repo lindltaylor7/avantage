@@ -348,7 +348,8 @@
     </div>
 
     <!-- ===================== Modal: Gestionar rol ===================== -->
-    <div v-if="managingRole" class="modal-overlay" @click.self="managingRole = null">
+    <!-- Sin cierre al hacer clic afuera: adentro hay cambios sin guardar. -->
+    <div v-if="managingRole" class="modal-overlay">
       <div class="modal-content pf-modal">
         <div class="modal-header">
           <div class="pf-modal-title-group">
@@ -362,21 +363,20 @@
         </div>
         <div class="modal-body">
           <p class="pf-modal-note">
-            Marca las herramientas que este rol desbloquea. Los cambios se guardan al instante.
-            <span v-if="roleSaved" class="pf-saved">✓ Guardado</span>
+            Cualquier permiso se le puede dar a cualquier rol. Cada persona ve el cambio al recargar su panel.
           </p>
-          <div class="pf-tool-list">
-            <label v-for="p in permissions" :key="p.id" class="pf-tool-row">
-              <input
-                type="checkbox"
-                :checked="roleHasPermission(managingRole, p.id)"
-                @change="togglePermission(managingRole, p, $event.target.checked)"
-              />
-              <span class="pf-tool-row-texts">
-                <span class="pf-tool-row-label">{{ p.label }}</span>
-                <span class="pf-tool-row-key data-mono">{{ p.key }}</span>
-              </span>
-            </label>
+          <PermissionPicker
+            v-model="roleDraft"
+            :permissions="permissions"
+            :roles="roles.filter((r) => r.id !== managingRole.id)"
+          />
+          <p v-if="roleSaveError" class="pf-form-error">{{ roleSaveError }}</p>
+          <p v-else-if="roleSaved && !roleDirty" class="pf-form-ok">✔️ Permisos guardados.</p>
+          <div class="pf-modal-actions">
+            <button type="button" class="btn-secondary" @click="managingRole = null">{{ roleDirty ? 'Descartar' : 'Cerrar' }}</button>
+            <button type="button" class="btn-primary" :disabled="!roleDirty || isSavingRole" @click="saveRolePermissions">
+              {{ isSavingRole ? 'Guardando…' : 'Guardar permisos' }}
+            </button>
           </div>
         </div>
       </div>
@@ -475,31 +475,6 @@
           </form>
           <p v-if="toolError" class="pf-form-error">{{ toolError }}</p>
         </div>
-      </div>
-    </div>
-
-    <!-- ===================== Modal: Nuevo rol ===================== -->
-    <div v-if="showRoleModal" class="modal-overlay" @click.self="showRoleModal = false">
-      <div class="modal-content pf-modal pf-modal-narrow">
-        <div class="modal-header">
-          <h3 class="pf-modal-title">+ Nuevo rol</h3>
-          <button type="button" class="btn-secondary pf-close-btn" @click="showRoleModal = false">✕ Cerrar</button>
-        </div>
-        <form class="modal-body" @submit.prevent="createRole">
-          <div class="form-group">
-            <label class="form-label">Nombre del rol</label>
-            <input v-model="newRole.name" type="text" class="form-input" placeholder="Ej: Soporte" required autofocus />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Descripción (opcional)</label>
-            <input v-model="newRole.description" type="text" class="form-input" placeholder="Ej: Atiende consultas de clientes" />
-          </div>
-          <p v-if="roleError" class="pf-form-error">{{ roleError }}</p>
-          <div class="pf-modal-actions">
-            <button type="button" class="btn-secondary" @click="showRoleModal = false">Cancelar</button>
-            <button type="submit" class="btn-primary">Crear rol</button>
-          </div>
-        </form>
       </div>
     </div>
 
@@ -644,8 +619,8 @@
       </div>
     </div>
 
-    <div v-if="showUserModal" class="modal-overlay" @click.self="showUserModal = false">
-      <div class="modal-content pf-modal pf-modal-narrow">
+    <div v-if="showUserModal" class="modal-overlay">
+      <div class="modal-content pf-modal">
         <div class="modal-header">
           <h3 class="pf-modal-title">+ Nuevo usuario</h3>
           <button type="button" class="btn-secondary pf-close-btn" @click="showUserModal = false">✕ Cerrar</button>
@@ -670,11 +645,21 @@
             />
           </div>
           <div class="form-group">
-            <label class="form-label">Rol</label>
-            <select v-model="newUser.roleId" class="form-select" required>
-              <option value="" disabled>Selecciona un rol</option>
-              <option v-for="role in roles" :key="role.id" :value="role.id">{{ role.name }}</option>
-            </select>
+            <label class="form-label" for="new-user-role">Rol</label>
+            <div class="pf-role-pick">
+              <select id="new-user-role" v-model="newUser.roleId" class="form-select" required @change="resetUserPermissions">
+                <option value="" disabled>Selecciona un rol</option>
+                <option v-for="role in roles" :key="role.id" :value="role.id">{{ role.name }}</option>
+              </select>
+              <button type="button" class="btn-secondary pf-mini-btn" @click="openRoleModal">+ Nuevo rol</button>
+            </div>
+          </div>
+          <div v-if="newUser.roleId" class="form-group">
+            <span class="form-label">Permisos ({{ newUser.permissionIds.length }})</span>
+            <p class="pf-modal-note">
+              Vienen marcados los del rol. Lo que cambies aquí vale solo para esta persona, no para el rol.
+            </p>
+            <PermissionPicker v-model="newUser.permissionIds" :permissions="permissions" :base-ids="newUserRoleIds" />
           </div>
           <p v-if="userError" class="pf-form-error">{{ userError }}</p>
           <div class="pf-modal-actions">
@@ -686,6 +671,35 @@
         </form>
       </div>
     </div>
+    <!-- ===================== Modal: Nuevo rol ===================== -->
+    <!-- Va al final para quedar encima del alta de usuario, desde donde también se abre. -->
+    <div v-if="showRoleModal" class="modal-overlay">
+      <div class="modal-content pf-modal">
+        <div class="modal-header">
+          <h3 class="pf-modal-title">+ Nuevo rol</h3>
+          <button type="button" class="btn-secondary pf-close-btn" @click="showRoleModal = false">✕ Cerrar</button>
+        </div>
+        <form class="modal-body" @submit.prevent="createRole">
+          <div class="form-group">
+            <label class="form-label">Nombre del rol</label>
+            <input v-model="newRole.name" type="text" class="form-input" placeholder="Ej: Líder de proyecto" required autofocus />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Descripción (opcional)</label>
+            <input v-model="newRole.description" type="text" class="form-input" placeholder="Ej: Lleva los proyectos que se le asignan" />
+          </div>
+          <div class="form-group">
+            <span class="form-label">Permisos ({{ newRole.permissionIds.length }})</span>
+            <PermissionPicker v-model="newRole.permissionIds" :permissions="permissions" :roles="roles" />
+          </div>
+          <p v-if="roleError" class="pf-form-error">{{ roleError }}</p>
+          <div class="pf-modal-actions">
+            <button type="button" class="btn-secondary" @click="showRoleModal = false">Cancelar</button>
+            <button type="submit" class="btn-primary" :disabled="isSavingRole">{{ isSavingRole ? 'Creando…' : 'Crear rol' }}</button>
+          </div>
+        </form>
+      </div>
+    </div>
   </main>
 </template>
 
@@ -693,6 +707,8 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { apiFetch } from '../apiClient.js';
 import { authState, hasPermission, setSession } from '../auth.js';
+import { overridesFor } from '../permissionGroups.js';
+import PermissionPicker from '../components/PermissionPicker.vue';
 
 const AVATAR_HUES = ['#6F8125', '#2E7D46', '#DE754B', '#C85532', '#8A3F28', '#56624A', '#4B5A1C'];
 
@@ -713,7 +729,10 @@ const roleFilter = ref('all');
 const openMenuId = ref(null);
 
 const managingRole = ref(null);
+const roleDraft = ref([]);
 const roleSaved = ref(false);
+const roleSaveError = ref('');
+const isSavingRole = ref(false);
 const showToolsModal = ref(false);
 const showRoleModal = ref(false);
 const showUserModal = ref(false);
@@ -724,8 +743,8 @@ const userError = ref('');
 const isSavingUser = ref(false);
 
 const newPermission = reactive({ key: '', label: '' });
-const newRole = reactive({ name: '', description: '' });
-const newUser = reactive({ name: '', email: '', password: '', roleId: '' });
+const newRole = reactive({ name: '', description: '', permissionIds: [] });
+const newUser = reactive({ name: '', email: '', password: '', roleId: '', permissionIds: [] });
 
 /* ---------- clientes del portal ---------- */
 const clientAccounts = ref([]);
@@ -778,10 +797,6 @@ function accessCount(user) {
 
 function rolesUsing(permissionId) {
   return roles.value.filter((r) => r.permissions.some((p) => p.id === permissionId)).length;
-}
-
-function roleHasPermission(role, permissionId) {
-  return role.permissions.some((p) => p.id === permissionId);
 }
 
 function formatDate(isoStr) {
@@ -955,25 +970,41 @@ async function removeClientAccount(account) {
 /* ---------- role permissions ---------- */
 function openManageRole(role) {
   managingRole.value = role;
+  roleDraft.value = role.permissions.map((p) => p.id);
   roleSaved.value = false;
+  roleSaveError.value = '';
 }
 
-async function togglePermission(role, permission, checked) {
-  const currentIds = role.permissions.map((p) => p.id);
-  const nextIds = checked ? [...currentIds, permission.id] : currentIds.filter((id) => id !== permission.id);
+const roleDirty = computed(() => {
+  const saved = managingRole.value?.permissions.map((p) => p.id) || [];
+  return saved.length !== roleDraft.value.length || saved.some((id) => !roleDraft.value.includes(id));
+});
+
+/**
+ * Se guarda todo junto y no casilla por casilla: cada clic mandaba la lista
+ * completa, así que dos seguidos salían de la misma lista vieja y el segundo
+ * borraba lo que había puesto el primero.
+ */
+async function saveRolePermissions() {
+  const role = managingRole.value;
+  roleSaveError.value = '';
+  isSavingRole.value = true;
   try {
     const res = await apiFetch(`/api/roles/${role.id}/permissions`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ permissionIds: nextIds })
+      body: JSON.stringify({ permissionIds: roleDraft.value })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'No se pudo actualizar el acceso.');
+    if (!res.ok) throw new Error(data.error || 'No se pudieron guardar los permisos.');
     role.permissions = data.role.permissions;
     roleSaved.value = true;
-    setTimeout(() => { roleSaved.value = false; }, 1800);
+    // La columna «Acceso» cuenta permisos efectivos.
+    fetchUsers().catch(() => {});
   } catch (err) {
-    alert('No se pudo actualizar el acceso: ' + err.message);
+    roleSaveError.value = err.message;
+  } finally {
+    isSavingRole.value = false;
   }
 }
 
@@ -1204,23 +1235,32 @@ function openRoleModal() {
   roleError.value = '';
   newRole.name = '';
   newRole.description = '';
+  newRole.permissionIds = [];
   showRoleModal.value = true;
 }
 
 async function createRole() {
   roleError.value = '';
+  isSavingRole.value = true;
   try {
     const res = await apiFetch('/api/roles', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newRole.name.trim(), description: newRole.description.trim() })
+      body: JSON.stringify({ name: newRole.name.trim(), description: newRole.description.trim(), permissionIds: newRole.permissionIds })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'No se pudo crear el rol.');
     await fetchRoles();
     showRoleModal.value = false;
+    // Creado desde el alta de usuario, queda elegido ahí.
+    if (showUserModal.value) {
+      newUser.roleId = data.role.id;
+      resetUserPermissions();
+    }
   } catch (err) {
     roleError.value = err.message;
+  } finally {
+    isSavingRole.value = false;
   }
 }
 
@@ -1247,8 +1287,16 @@ function openUserModal() {
   newUser.name = '';
   newUser.email = '';
   newUser.password = '';
-  newUser.roleId = roles.value[0]?.id || '';
+  // Sin rol propuesto: el primero de la lista es el Administrador.
+  newUser.roleId = '';
+  newUser.permissionIds = [];
   showUserModal.value = true;
+}
+
+const newUserRoleIds = computed(() => roleById(newUser.roleId)?.permissions.map((p) => p.id) || []);
+
+function resetUserPermissions() {
+  newUser.permissionIds = [...newUserRoleIds.value];
 }
 
 async function createUser() {
@@ -1258,7 +1306,13 @@ async function createUser() {
     const res = await apiFetch('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...newUser })
+      body: JSON.stringify({
+        name: newUser.name,
+        email: newUser.email,
+        password: newUser.password,
+        roleId: newUser.roleId,
+        overrides: overridesFor(permissions.value, newUserRoleIds.value, newUser.permissionIds)
+      })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'No se pudo crear el usuario.');
@@ -1869,6 +1923,14 @@ onBeforeUnmount(() => {
 .pf-modal {
   max-width: 560px;
 }
+
+.pf-role-pick {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.pf-role-pick .form-select { flex: 1; min-width: 0; }
+.pf-role-pick .pf-mini-btn { flex-shrink: 0; }
 
 .pf-modal-narrow {
   max-width: 420px;

@@ -146,11 +146,16 @@ export class UserService {
     const user = await db('users').where({ id: userId }).first();
     if (!user) return null;
 
-    const permisos = await db('permissions').select('id', 'key');
+    await db.transaction((trx) => this.#writeOverrides(trx, user.id, user.role_id, overrides));
+    return this.getUserPermissionDetail(userId);
+  }
+
+  async #writeOverrides(trx, userId, roleId, overrides) {
+    const permisos = await trx('permissions').select('id', 'key');
     const porClave = new Map(permisos.map((permiso) => [permiso.key, permiso]));
-    const delRol = new Set(await db('permissions')
+    const delRol = new Set(await trx('permissions')
       .join('role_permissions', 'role_permissions.permission_id', 'permissions.id')
-      .where('role_permissions.role_id', user.role_id)
+      .where('role_permissions.role_id', roleId)
       .pluck('permissions.key'));
 
     for (const [key, valor] of Object.entries(overrides)) {
@@ -159,25 +164,23 @@ export class UserService {
 
       const redundante = valor === null || valor === undefined || valor === delRol.has(key);
       if (redundante) {
-        await db('user_permissions').where({ user_id: userId, permission_id: permiso.id }).del();
+        await trx('user_permissions').where({ user_id: userId, permission_id: permiso.id }).del();
         continue;
       }
 
-      const existente = await db('user_permissions')
+      const existente = await trx('user_permissions')
         .where({ user_id: userId, permission_id: permiso.id })
         .first();
       if (existente) {
-        await db('user_permissions').where({ id: existente.id }).update({ granted: Boolean(valor) });
+        await trx('user_permissions').where({ id: existente.id }).update({ granted: Boolean(valor) });
       } else {
-        await db('user_permissions').insert({
+        await trx('user_permissions').insert({
           user_id: userId,
           permission_id: permiso.id,
           granted: Boolean(valor)
         });
       }
     }
-
-    return this.getUserPermissionDetail(userId);
   }
 
   /**
@@ -350,9 +353,18 @@ export class UserService {
     return team.find((user) => String(user.name || '').trim().toLowerCase() === buscado) || null;
   }
 
-  async createUser({ name, email, password, roleId }) {
+  /**
+   * Da de alta una cuenta. `overrides` son los permisos en los que se aparta de
+   * su rol; van en la misma transacción para que nadie nazca con más acceso del
+   * que se le eligió.
+   */
+  async createUser({ name, email, password, roleId, overrides = {} }) {
     const passwordHash = await bcrypt.hash(password, 10);
-    const [id] = await db('users').insert({ name, email, password_hash: passwordHash, role_id: roleId });
+    const id = await db.transaction(async (trx) => {
+      const [userId] = await trx('users').insert({ name, email, password_hash: passwordHash, role_id: roleId });
+      await this.#writeOverrides(trx, userId, roleId, overrides);
+      return userId;
+    });
     return this.getUserWithPermissions(id);
   }
 

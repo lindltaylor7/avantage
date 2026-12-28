@@ -7428,11 +7428,14 @@ app.get('/api/roles', requireAuth, requirePermission('roles.manage'), async (req
  */
 app.post('/api/roles', requireAuth, requirePermission('roles.manage'), async (req, res) => {
   try {
-    const { name, description } = req.body;
+    const { name, description, permissionIds = [] } = req.body;
     if (!name || !name.trim()) {
       return res.status(400).json({ error: 'El nombre del rol es requerido.' });
     }
-    const role = await roleService.createRole({ name: name.trim(), description });
+    if (!Array.isArray(permissionIds)) {
+      return res.status(400).json({ error: 'permissionIds debe ser un arreglo.' });
+    }
+    const role = await roleService.createRole({ name: name.trim(), description, permissionIds });
     res.json({ role });
   } catch (error) {
     console.error('❌ Error al crear el rol:', error);
@@ -7450,6 +7453,7 @@ app.put('/api/roles/:id/permissions', requireAuth, requirePermission('roles.mana
       return res.status(400).json({ error: 'permissionIds debe ser un arreglo.' });
     }
     const role = await roleService.setRolePermissions(req.params.id, permissionIds);
+    if (!role) return res.status(404).json({ error: 'Rol no encontrado.' });
     res.json({ role });
   } catch (error) {
     console.error('❌ Error al actualizar los permisos del rol:', error);
@@ -7506,7 +7510,7 @@ app.get('/api/users', requireAuth, requirePermission('roles.manage'), async (req
  */
 app.post('/api/users', requireAuth, requirePermission('roles.manage'), async (req, res) => {
   try {
-    const { name, email, password, roleId } = req.body;
+    const { name, email, password, roleId, overrides } = req.body;
     if (!name || !email || !password || !roleId) {
       return res.status(400).json({ error: 'Nombre, correo, contraseña y rol son requeridos.' });
     }
@@ -7516,7 +7520,7 @@ app.post('/api/users', requireAuth, requirePermission('roles.manage'), async (re
     if (password.length < MIN_PASSWORD_LENGTH) {
       return res.status(400).json({ error: `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.` });
     }
-    const user = await userService.createUser({ name: name.trim(), email: email.trim(), password, roleId });
+    const user = await userService.createUser({ name: name.trim(), email: email.trim(), password, roleId, overrides: overrides || {} });
     res.json({ user });
   } catch (error) {
     console.error('❌ Error al crear el usuario:', error);
