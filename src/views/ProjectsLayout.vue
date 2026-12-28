@@ -139,6 +139,12 @@
                       :title="`Venció el ${formatDate(project.deadline)}`"
                     >⚠️</span>
                     <span
+                      v-if="project.deliveries?.total"
+                      class="pl-item-deliveries"
+                      :class="{ 'is-late': isDeliveryLate(project) }"
+                      :title="deliveriesTitle(project)"
+                    >📦 {{ project.deliveries.done }}/{{ project.deliveries.total }}</span>
+                    <span
                       class="pl-item-bar"
                       :title="`${project.progress_percentage || 0}% · ${project.completed_tasks || 0}/${project.total_tasks || 0} tareas`"
                     >
@@ -787,6 +793,19 @@ function clientTitle(project) {
     .join(' · ') || 'Este proyecto no tiene datos del cliente.';
 }
 
+/** ¿La próxima entrega ya se pasó de su fecha? El día es el de Lima. */
+function isDeliveryLate(project) {
+  const due = project.deliveries?.next?.due_date;
+  return Boolean(due) && due < new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date());
+}
+
+function deliveriesTitle(project) {
+  const { done, total, next } = project.deliveries;
+  const base = `${done} de ${total} entregables entregados`;
+  if (!next) return base;
+  return `${base}. ${isDeliveryLate(project) ? 'Atrasado' : 'Próximo'}: ${next.title} (${formatDate(`${next.due_date}T00:00:00`)})`;
+}
+
 function lockedTitle(project) {
   return `El proyecto se puede consultar pero no gestionar hasta que Finanzas verifique ` +
     `el primer pago (${project.initial_payment?.code || 'ingreso'}).`;
@@ -1273,6 +1292,8 @@ onMounted(() => {
 }
 
 .pl-item-overdue { font-size: 0.68rem; flex: 0 0 auto; }
+.pl-item-deliveries { font-size: 0.68rem; flex: 0 0 auto; color: var(--text-sub); white-space: nowrap; }
+.pl-item-deliveries.is-late { color: var(--accent-rose); font-weight: 700; }
 
 .pl-item-bar {
   flex: 0 0 2.5rem;

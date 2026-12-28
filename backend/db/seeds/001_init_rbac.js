@@ -74,6 +74,11 @@ const ROLES = [
     name: 'Closer',
     description: 'Cierra la venta: Funnel de Ventas, documentos y contratos',
     permissions: ['leads.view', 'documents.view', 'contracts.manage', 'contracts.signed', 'availability.view', 'whatsapp.view', 'collections.view', 'calendar.view']
+  },
+  {
+    name: 'Gestor de Proyectos',
+    description: 'Coordina los proyectos: equipo, entregables y pagos al equipo',
+    permissions: ['projects.view', 'projects.pay', 'deliverables.view']
   }
 ];
 

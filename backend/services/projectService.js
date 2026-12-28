@@ -3,6 +3,7 @@ import path from 'path';
 import { db } from '../db/connection.js';
 import { uploadDir as projectUploadDir } from '../middleware/upload.js';
 import { avatarUrlFor } from './userService.js';
+import { projectProgress } from './projectProgress.js';
 import {
   DEFAULT_PROJECT_TYPE,
   academicFieldsFor,
@@ -24,8 +25,12 @@ export const PROJECT_STATUS_ACTIVE = 'Activo';
  * fuentes de verdad que puedan desincronizarse. Un proyecto sin pago inicial
  * registrado —los creados a mano y todos los anteriores a este flujo— no se
  * bloquea nunca.
+ *
+ * El importe viaja solo con `withAmount`, que lo pide únicamente el portal: ahí
+ * es el cliente mirando su propia cuota. En Proyectos no se muestran importes, y
+ * lo que viaja aunque no se dibuje se lee igual desde el navegador.
  */
-async function attachPaymentGate(rows) {
+async function attachPaymentGate(rows, { withAmount = false } = {}) {
   if (rows.length === 0) return rows;
   const leadIds = rows.map((r) => r.lead_id).filter(Boolean);
   if (leadIds.length === 0) {
@@ -35,7 +40,7 @@ async function attachPaymentGate(rows) {
   const payments = await db('finance_income')
     .whereIn('lead_id', leadIds)
     .where('is_initial_payment', true)
-    .select('id', 'lead_id', 'code', 'monto', 'estado')
+    .select('id', 'lead_id', 'code', 'estado', ...(withAmount ? ['monto'] : []))
     .orderBy('id', 'asc');
 
   const byLead = new Map();
@@ -53,6 +58,51 @@ async function attachPaymentGate(rows) {
   });
 }
 
+/** YYYY-MM-DD de una columna DATE, que mysql2 entrega a medianoche local. */
+function dateOnly(value) {
+  if (!value) return null;
+  if (!(value instanceof Date)) return String(value).slice(0, 10);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+}
+
+/**
+ * Suma a cada proyecto el resumen de sus entregas (`deliveries`) y recalcula el
+ * avance contándolas (ver `projectProgress()`). Dos consultas para toda la
+ * lista, no dos por fila.
+ */
+async function attachDeliveries(rows) {
+  const ids = rows.map((row) => row.id);
+  if (ids.length === 0) return rows;
+  const [deliverables, tasks] = await Promise.all([
+    db('deliverables').whereIn('project_id', ids).select('id', 'project_id', 'title', 'status', 'due_date'),
+    db('tasks').whereIn('project_id', ids).select('project_id', 'status', 'deliverable_id')
+  ]);
+  const group = (list) => {
+    const map = new Map();
+    for (const item of list) {
+      if (!map.has(item.project_id)) map.set(item.project_id, []);
+      map.get(item.project_id).push(item);
+    }
+    return map;
+  };
+  const deliverablesBy = group(deliverables);
+  const tasksBy = group(tasks);
+
+  return rows.map((row) => {
+    const own = deliverablesBy.get(row.id) || [];
+    const next = own
+      .filter((item) => item.status !== 'entregado' && item.due_date)
+      .map((item) => ({ title: item.title, due_date: dateOnly(item.due_date) }))
+      .sort((a, b) => a.due_date.localeCompare(b.due_date))[0] || null;
+    return {
+      ...row,
+      progress_percentage: projectProgress(tasksBy.get(row.id) || [], own),
+      deliveries: { total: own.length, done: own.filter((item) => item.status === 'entregado').length, next }
+    };
+  });
+}
+
 /**
  * Servicio de acceso a datos para los proyectos generados automáticamente
  * cuando un lead alcanza el estado final del funnel de ventas ("ganado").
@@ -64,7 +114,12 @@ export class ProjectService {
    * ganado, cierre con pago inicial y alta manual): puesto en cada ruta, el
    * cuarto que se agregue se olvida.
    */
-  constructor({ clientAccountService, emailService, projectNoticeService } = {}) {
+  /*
+   * `importContractPlan(projectId)` copia las entregas del contrato. Llega como
+   * función porque `deliverableService` se construye con este servicio.
+   */
+  constructor({ clientAccountService, emailService, projectNoticeService, importContractPlan = null } = {}) {
+    this.importContractPlan = importContractPlan;
     this.clientAccountService = clientAccountService;
     this.emailService = emailService;
     this.projectNoticeService = projectNoticeService;
@@ -103,6 +158,22 @@ export class ProjectService {
     }
   }
 
+  /**
+   * El plan de entregas entra solo con el proyecto: dependía de un botón, y sin
+   * apretarlo la ficha decía "sin entregables" con el contrato listándolos. Que
+   * no haya contrato es normal, y ningún fallo de acá puede tumbar la venta.
+   */
+  async #importContractDeliverables(projectId) {
+    if (!this.importContractPlan) return;
+    try {
+      await this.importContractPlan(projectId);
+    } catch (error) {
+      if (error.code !== 'NO_CONTRACT_PLAN') {
+        console.warn(`⚠️ [Proyectos] No se copiaron las entregas del contrato al proyecto #${projectId}:`, error.message);
+      }
+    }
+  }
+
   async createProjectFromLead(lead) {
     const existing = await db('projects').where({ lead_id: lead.id }).first();
     if (existing) return existing;
@@ -123,6 +194,7 @@ export class ProjectService {
       project_type: DEFAULT_PROJECT_TYPE,
       status: 'Creado'
     });
+    await this.#importContractDeliverables(id);
     await this.#inviteClientToPortal(lead.email, lead.full_name);
 
     const project = await this.getProjectById(id);
@@ -174,7 +246,9 @@ export class ProjectService {
       .groupBy('projects.id')
       .orderBy('projects.created_at', 'desc');
 
-    return attachPaymentGate(rows.map(this.withProgress));
+    // El resumen de entregas es del equipo: al cliente le llega solo el avance.
+    const withDeliveries = await attachDeliveries(rows.map(this.withProgress));
+    return attachPaymentGate(withDeliveries.map(({ deliveries, ...row }) => row), { withAmount: true });
   }
 
   /**
@@ -212,7 +286,7 @@ export class ProjectService {
       collaborators: collaboratorsByProject.get(row.id) || []
     }));
 
-    return attachPaymentGate(withTeam);
+    return attachPaymentGate(await attachDeliveries(withTeam));
   }
 
   /** Los colaboradores de varios proyectos de una sola vez, agrupados por proyecto. */
@@ -237,7 +311,8 @@ export class ProjectService {
     return byProject;
   }
 
-  async getProjectById(id) {
+  /** `forClient`: lo pide el portal, que sí lleva el importe de su propia cuota. */
+  async getProjectById(id, { forClient = false } = {}) {
     const [row] = await db('projects')
       .leftJoin('users as leader', 'leader.id', 'projects.leader_id')
       // La universidad vive en el lead, no en el proyecto: se trae de ahí para
@@ -257,7 +332,10 @@ export class ProjectService {
     if (!row) return undefined;
 
     const collaborators = await this.getCollaborators(id);
-    const [withGate] = await attachPaymentGate([this.withProgress(row)]);
+    const [withGate] = await attachPaymentGate(
+      await attachDeliveries([this.withProgress(row)]), { withAmount: forClient }
+    );
+    if (forClient) delete withGate.deliveries;
     return { ...withGate, collaborators };
   }
 

@@ -5,7 +5,7 @@ import { db } from '../db/connection.js';
  *
  * Verificar un pago es el momento en que el trabajo atado a esa cuota se
  * desbloquea: hasta entonces el módulo de Entregables no deja marcarlo como
- * entregado (ver `blocksDelivery()` en `deliverableService.js`). Ese momento
+ * entregado (ver `blocksDelivery()` en `deliveryGate.js`). Ese momento
  * ocurre en Finanzas, en otra pantalla y casi siempre a cargo de otra persona,
  * así que quien tiene que entregar no se enteraba — salvo que se acordara de
  * entrar a mirar. Este aviso cierra ese hueco.

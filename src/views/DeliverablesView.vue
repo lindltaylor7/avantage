@@ -849,7 +849,8 @@ const STATE_META = {
     todo: 'Todavía no toca: falta que paguen y falta entregar.',
     // El cliente YA pagó y solo falta el visto bueno de Finanzas: decirle a
     // quien lee "falta que paguen" sería mentirle sobre un pago que ya entró.
-    todoPaidUnverified: 'El cliente ya pagó y Finanzas está revisando el comprobante. Se puede entregar.'
+    todoPaidUnverified: 'El cliente ya pagó y Finanzas está revisando el comprobante. Se entrega cuando lo confirme.',
+    todoNoIncome: 'Falta indicar con qué cuota se cobra. Sin eso no se puede entregar.'
   },
   entregado: {
     label: 'Listo',

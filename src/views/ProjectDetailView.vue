@@ -187,7 +187,7 @@
       <div class="glass-panel" style="padding: 1.25rem 1.5rem; margin-bottom: 1.5rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
           <h3 style="font-size: 0.95rem; color: var(--accent-cyan);">📈 Avance del Proyecto</h3>
-          <strong style="color: var(--text-main);">{{ progressPercentage }}% ({{ completedCount }}/{{ tasks.length }} tareas)</strong>
+          <strong style="color: var(--text-main);">{{ progressPercentage }}% ({{ completedCount }}/{{ tasks.length }} tareas<template v-if="deliverables.length > 0"> · {{ deliveredCount }}/{{ deliverables.length }} entregas</template>)</strong>
         </div>
         <div class="metric-bar-bg">
           <div class="metric-bar-fill" :style="{ width: progressPercentage + '%', background: progressColor(progressPercentage) }"></div>
@@ -281,14 +281,18 @@
                 @click="deliverableFilter = String(deliverableFilter) === String(item.id) ? 'all' : item.id"
               >
                 <span class="deliverable-card-title">{{ item.title }}</span>
-                <!-- Solo el trabajo: qué se entrega, para cuándo y si ya salió.
-                     La cuota atada y el estado que sale de cruzarla con el pago
-                     ("sin cobrar", "por entregar") son del módulo de
-                     Entregables — el backend ni siquiera los manda acá. -->
+                <!-- Del cobro, solo si el cliente pagó: es lo que decide si ya
+                     se puede entregar. La cuota y los importes no viajan. -->
                 <span class="deliverable-card-meta">
                   <span v-if="item.due_date">📅 {{ formatDate(item.due_date) }}</span>
                   <span v-if="item.is_overdue" class="deliverable-tag is-bad">fuera de fecha</span>
                   <span v-if="item.status === 'entregado'" class="deliverable-tag is-ok">entregado</span>
+                  <span
+                    v-if="CLIENT_PAYMENT[item.client_payment]"
+                    class="deliverable-tag"
+                    :class="CLIENT_PAYMENT[item.client_payment].tone"
+                    :title="CLIENT_PAYMENT[item.client_payment].hint"
+                  >{{ CLIENT_PAYMENT[item.client_payment].label }}</span>
                 </span>
                 <span class="deliverable-card-tasks">
                   <template v-if="item.task_total > 0">
@@ -661,6 +665,8 @@
 
       <!-- Línea de Tiempo del Proyecto -->
       <div v-else>
+        <ProjectTimeline :project-id="id" :refresh-key="timelineKey" />
+
         <div class="glass-panel" style="padding: 1.25rem 1.5rem; margin-bottom: 1.5rem;">
           <form @submit.prevent="publishUpdate">
             <div class="form-group">
@@ -837,6 +843,8 @@ const openEditModal = inject('openProjectEditModal', null);
 const projectsVersion = inject('projectsVersion', null);
 import { projectAssignees, projectAssigneesIsFallback } from '../data/projectRoles.js';
 import { projectTeamMembers } from '../projectTeam.js';
+import { projectProgress } from '../projectProgress.js';
+import ProjectTimeline from '../components/ProjectTimeline.vue';
 import { avatarColor, initials } from '../avatars.js';
 
 const props = defineProps({ id: { type: String, required: true } });
@@ -863,6 +871,8 @@ const newUpdateFile = ref(null);
 const newUpdateIncomeId = ref('');
 const payments = ref([]);
 const isPublishing = ref(false);
+// Lo que obliga a volver a pedir la línea de tiempo con la pestaña abierta.
+const timelineKey = computed(() => `${updates.value.map((u) => u.id).join('-')}|${project.value?.deadline || ''}`);
 const deletingUpdateId = ref(null);
 const isUploadingVoucher = ref(false);
 
@@ -935,6 +945,14 @@ const showDeliverableForm = ref(false);
 const deliverableForm = reactive({ title: '', dueDate: '' });
 const deliverableSaving = ref(false);
 const deliverableError = ref('');
+
+/** Lo que se dice del cobro en Proyectos: si el cliente pagó, sin importes. */
+const CLIENT_PAYMENT = {
+  pagado: { label: 'Pagó', tone: 'is-ok', hint: 'Finanzas verificó el pago: se puede entregar.' },
+  en_revision: { label: 'Pago en revisión', tone: '', hint: 'El cliente pagó y Finanzas todavía no lo verifica. No se entrega aún.' },
+  no_pagado: { label: 'No pagó', tone: 'is-bad', hint: 'El cliente todavía no paga: no se le entrega.' },
+  sin_cuota: { label: 'Sin cuota', tone: '', hint: 'Falta indicar con qué cuota se cobra, en el módulo de Entregables.' }
+};
 
 const deliverableById = computed(() => new Map(deliverables.value.map((d) => [d.id, d])));
 
@@ -1095,7 +1113,8 @@ const tasksByColumn = computed(() => {
 });
 
 const completedCount = computed(() => tasks.value.filter(t => t.status === 'completado').length);
-const progressPercentage = computed(() => tasks.value.length === 0 ? 0 : Math.round((completedCount.value / tasks.value.length) * 100));
+const deliveredCount = computed(() => deliverables.value.filter((d) => d.status === 'entregado').length);
+const progressPercentage = computed(() => projectProgress(tasks.value, deliverables.value));
 
 /**
  * A quién se le puede ofrecer el proyecto: el equipo operativo si es académico,

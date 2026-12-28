@@ -1,4 +1,5 @@
 import { db } from '../db/connection.js';
+import { clientPaymentTag, deliveryBlockReason } from './deliveryGate.js';
 
 /**
  * Módulo "Entregables": el registro operativo de qué hay que entregar en cada
@@ -41,11 +42,10 @@ export const DELIVERABLE_STATES = ['entregado', 'sin_cobrar', 'por_entregar', 'p
  * El entregable tal como puede verse DESDE EL PROYECTO: qué hay que entregar,
  * para cuándo, si ya salió y cuánto trabajo lleva.
  *
- * Lo que se quita es todo el cruce con el cobro —la cuota atada, su estado, el
- * bloqueo por pago y el estado operativo que sale de cruzarlos
- * (`por_entregar`, `sin_cobrar`)—, por la misma regla por la que Proyectos no
- * muestra importes: el dinero se consulta en Finanzas y se opera en
- * Entregables, cada uno con su permiso. Se filtra acá, en el servidor, y no
+ * Del cobro viaja UNA palabra, `client_payment` (pagó / en revisión / no pagó /
+ * sin cuota): quien lleva el proyecto necesita saber si ya puede entregar. La
+ * cuota atada, su código y todo importe se quedan afuera: el dinero se consulta
+ * en Finanzas y se opera en Entregables, cada uno con su permiso. Se filtra acá, en el servidor, y no
  * escondiendo campos en la pantalla: lo que no viaja no se puede filtrar
  * después por error.
  */
@@ -67,6 +67,7 @@ function forProjectView(deliverable) {
     // La fecha de ENTREGA vencida sí es del proyecto; `payment_overdue`, que es
     // la de la cuota, no.
     is_overdue: deliverable.is_overdue,
+    client_payment: deliverable.client_payment,
     task_total: deliverable.task_total,
     task_done: deliverable.task_done,
     task_progress: deliverable.task_progress
@@ -86,20 +87,6 @@ export function taskProgress(done, total) {
   return Math.round((done / total) * 100);
 }
 
-/**
- * ¿El estado de la cuota atada impide entregar?
- *
- * Solo `pendiente`: ahí no entró nada de dinero y entregar sería regalar el
- * trabajo. `pagado` (el cliente pagó y Finanzas todavía no da el visto bueno) y
- * `verificado` dejan entregar — la diferencia entre esos dos es un trámite
- * interno, no una deuda del cliente.
- *
- * Un entregable sin cuota atada no depende de ningún cobro y nunca se bloquea.
- */
-export function blocksDelivery(incomeEstado) {
-  return incomeEstado === 'pendiente';
-}
-
 export const DELIVERABLE_STATE_INFO = {
   entregado: { label: 'Entregado', pending: null },
   sin_cobrar: { label: 'Entregado sin cobrar', pending: 'Ya se entregó y Finanzas todavía no verifica el pago.' },
@@ -112,7 +99,11 @@ export const DELIVERABLE_STATE_INFO = {
     pending: 'El pago ya está verificado: falta hacer la entrega.',
     pendingWithoutIncome: 'Falta hacer la entrega. No está atado a ninguna cuota.'
   },
-  pendiente: { label: 'Pendiente', pending: 'Falta el pago verificado y la entrega.' }
+  pendiente: {
+    label: 'Pendiente',
+    pending: 'Falta el pago verificado y la entrega.',
+    pendingWithoutIncome: 'Falta indicar con qué cuota se cobra.'
+  }
 };
 
 /**
@@ -311,7 +302,8 @@ export class DeliverableService {
     return db('deliverables')
       .leftJoin('finance_income', 'finance_income.id', 'deliverables.income_id')
       .leftJoin('users as entregador', 'entregador.id', 'deliverables.delivered_by')
-      .select('deliverables.*', 'entregador.name as delivered_by_name', ...INCOME_COLUMNS)
+      .leftJoin('projects', 'projects.id', 'deliverables.project_id')
+      .select('deliverables.*', 'projects.lead_id as project_lead_id', 'entregador.name as delivered_by_name', ...INCOME_COLUMNS)
       .orderBy('deliverables.position', 'asc')
       .orderBy('deliverables.id', 'asc');
   }
@@ -394,35 +386,31 @@ export class DeliverableService {
    * fuera del sistema, así que puede no haber nada que guardar — pero el
    * registro de cuándo, quién y por dónde sí tiene que quedar.
    *
-   * Una cuota atada que TODAVÍA NO SE PAGÓ bloquea la entrega (ver
-   * `blocksDelivery`). No alcanza con esconder el botón en la pantalla: si la
+   * Mientras Finanzas no VERIFIQUE la cuota no se entrega nada (ver
+   * `deliveryGate.js`). No alcanza con esconder el botón en la pantalla: si la
    * regla no está acá, una pestaña vieja o una llamada directa a la API la
    * saltan igual.
    *
-   * No se exige, en cambio, que la cuota esté *verificada*: ahí el cliente ya
-   * pagó y lo único que falta es el visto bueno de Finanzas, así que frenar la
-   * entrega sería castigar al cliente por un trámite interno. Esa entrega se
-   * registra y el tablero la muestra como "Entregado sin cobrar", que es
-   * exactamente lo que es.
+   * Corregir una entrega YA registrada (su canal, su archivo) no pasa por esa
+   * puerta: el trabajo salió antes y el tope solo impediría completar el dato.
    */
   async markDelivered(id, { deliveredAt, deliveredBy, channel, notes, attachment }) {
     const existing = await db('deliverables')
       .leftJoin('finance_income', 'finance_income.id', 'deliverables.income_id')
+      .leftJoin('projects', 'projects.id', 'deliverables.project_id')
       .where('deliverables.id', id)
       .first(
         'deliverables.*',
+        'projects.lead_id as project_lead_id',
         'finance_income.estado as income_estado',
         'finance_income.code as income_code',
         'finance_income.cuota as income_cuota'
       );
     if (!existing) throw new Error('Entregable no encontrado.');
 
-    if (existing.income_id && blocksDelivery(existing.income_estado)) {
-      const error = new Error(
-        `La cuota ${existing.income_cuota} (${existing.income_code}) todavía no está pagada, `
-        + 'así que este entregable no se puede marcar como entregado. '
-        + 'Cuando Finanzas registre el pago, la opción se habilita sola.'
-      );
+    const blocked = existing.status === 'entregado' ? null : blockReasonFor(existing);
+    if (blocked) {
+      const error = new Error(`${blocked} Hasta entonces no se puede marcar como entregado.`);
       error.code = 'UNPAID_INCOME';
       throw error;
     }
@@ -515,7 +503,11 @@ export class DeliverableService {
     if (!project.lead_id) throw new Error('Este proyecto no viene de un lead, así que no tiene contrato del que importar.');
 
     const plan = (await this.#contractPlanByLead([project.lead_id])).get(project.lead_id) || [];
-    if (plan.length === 0) throw new Error('El cliente no tiene un contrato vigente con cronograma de entregas.');
+    if (plan.length === 0) {
+      const error = new Error('El cliente no tiene un contrato vigente con cronograma de entregas.');
+      error.code = 'NO_CONTRACT_PLAN';
+      throw error;
+    }
 
     const existing = await this.listByProject(projectId);
     const pending = plan.filter((item) => !hasTitle(existing, item.avance));
@@ -542,13 +534,16 @@ export class DeliverableService {
 // ------------------------------------------------------------------ HELPERS
 
 /**
- * Deriva el estado operativo de una fila. Sin cuota atada no hay nada que
- * esperar del dinero, así que cuenta como cobro resuelto: el entregable depende
- * solo de si se entregó.
+ * Deriva el estado operativo de una fila, cruzando la entrega con su cobro.
  */
 function shapeRow(row, today) {
   const delivered = row.status === 'entregado';
-  const paymentSettled = !row.income_id || row.income_estado === 'verificado';
+  const blocked = delivered ? null : blockReasonFor(row);
+  // Sin cuota y de un cliente no es "falta entregar" —eso afirma que ya
+  // cobramos—, salvo que ya haya salido: ahí no queda nada que esperar.
+  const paymentSettled = delivered
+    ? (!row.income_id || row.income_estado === 'verificado')
+    : !blocked;
 
   const state = delivered
     ? (paymentSettled ? 'entregado' : 'sin_cobrar')
@@ -584,10 +579,11 @@ function shapeRow(row, today) {
     // ¿Se puede registrar la entrega? Lo decide el backend, igual que `state`:
     // la pantalla solo pinta, y así el botón que se ve y la regla que aplica
     // `markDelivered()` no pueden decir cosas distintas.
-    delivery_blocked: !delivered && Boolean(row.income_id) && blocksDelivery(row.income_estado),
-    delivery_blocked_reason: !delivered && Boolean(row.income_id) && blocksDelivery(row.income_estado)
-      ? `La cuota ${row.income_cuota} (${row.income_code}) todavía no está pagada.`
-      : null,
+    delivery_blocked: Boolean(blocked),
+    delivery_blocked_reason: blocked,
+    client_payment: clientPaymentTag({
+      fromSale: Boolean(row.project_lead_id), incomeId: row.income_id, estado: row.income_estado
+    }),
 
     state,
     state_label: DELIVERABLE_STATE_INFO[state].label,
@@ -600,6 +596,16 @@ function shapeRow(row, today) {
     // así que se informa aparte en vez de mezclarse con la de arriba.
     payment_overdue: Boolean(incomeDue) && incomeDue < today && row.income_estado !== 'verificado'
   };
+}
+
+function blockReasonFor(row) {
+  return deliveryBlockReason({
+    fromSale: Boolean(row.project_lead_id),
+    incomeId: row.income_id,
+    estado: row.income_estado,
+    code: row.income_code,
+    cuota: row.income_cuota
+  });
 }
 
 /** ¿Ya hay un entregable con ese título? Comparación laxa, como la de plantillas de tareas. */

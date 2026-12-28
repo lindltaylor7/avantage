@@ -9,9 +9,16 @@ import { db } from '../db/connection.js';
 const UNLOCK_COLUMNS = [
   'finance_income.code as unlock_code',
   'finance_income.cuota as unlock_cuota',
-  'finance_income.monto as unlock_monto',
   'finance_income.estado as unlock_estado'
 ];
+
+/**
+ * El importe de esa cuota lo pide solo el portal, donde es el cliente mirando lo
+ * suyo. En Proyectos no viaja: no se muestran importes.
+ */
+const unlockColumns = (forClient) => (forClient
+  ? [...UNLOCK_COLUMNS, 'finance_income.monto as unlock_monto']
+  : UNLOCK_COLUMNS);
 
 /**
  * Un adjunto queda bloqueado mientras la cuota a la que se ató no esté
@@ -49,12 +56,12 @@ export class ProjectUpdateService {
     return this.getUpdateById(id);
   }
 
-  async getUpdateById(id) {
+  async getUpdateById(id, { forClient = false } = {}) {
     const row = await db('project_updates')
       .leftJoin('users', 'users.id', 'project_updates.author_id')
       .leftJoin('finance_income', 'finance_income.id', 'project_updates.income_id')
       .where('project_updates.id', id)
-      .select('project_updates.*', 'users.name as author_name', ...UNLOCK_COLUMNS)
+      .select('project_updates.*', 'users.name as author_name', ...unlockColumns(forClient))
       .first();
     return withLock(row);
   }
@@ -71,12 +78,12 @@ export class ProjectUpdateService {
     return update;
   }
 
-  async getUpdatesByProject(projectId) {
+  async getUpdatesByProject(projectId, { forClient = false } = {}) {
     const rows = await db('project_updates')
       .leftJoin('users', 'users.id', 'project_updates.author_id')
       .leftJoin('finance_income', 'finance_income.id', 'project_updates.income_id')
       .where('project_updates.project_id', projectId)
-      .select('project_updates.*', 'users.name as author_name', ...UNLOCK_COLUMNS)
+      .select('project_updates.*', 'users.name as author_name', ...unlockColumns(forClient))
       .orderBy('project_updates.created_at', 'desc');
     return rows.map(withLock);
   }

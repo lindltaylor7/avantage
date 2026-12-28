@@ -45,6 +45,7 @@ import { BRIDGE_SCHEMAS, bridgeEnvelope } from './services/bridgeContract.js';
 import { UserService, MIN_PASSWORD_LENGTH } from './services/userService.js';
 import { RoleService } from './services/roleService.js';
 import { ProjectUpdateService } from './services/projectUpdateService.js';
+import { ProjectTimelineService } from './services/projectTimeline.js';
 import { DeliverableService } from './services/deliverableService.js';
 import { MetaWebhookService } from './services/metaWebhookService.js';
 import { MetaLeadReconciliationService } from './services/metaLeadReconciliationService.js';
@@ -261,7 +262,13 @@ const projectNoticeService = new ProjectNoticeService({
   notificationService,
   projectSettingsService
 });
-const projectService = new ProjectService({ clientAccountService, emailService, projectNoticeService });
+const projectService = new ProjectService({
+  clientAccountService,
+  emailService,
+  projectNoticeService,
+  importContractPlan: (projectId) => deliverableService.importFromContract(projectId)
+});
+const projectTimelineService = new ProjectTimelineService();
 const projectTeamPaymentService = new ProjectTeamPaymentService();
 const taskService = new TaskService();
 const taskTemplateService = new TaskTemplateService();
@@ -816,7 +823,7 @@ app.get('/api/portal/projects', requireClientAuth, async (req, res) => {
  * null — el caller solo debe cortar sin volver a responder.
  */
 async function loadOwnedProject(req, res) {
-  const project = await projectService.getProjectById(req.params.id);
+  const project = await projectService.getProjectById(req.params.id, { forClient: true });
   if (!project) {
     res.status(404).json({ error: 'Proyecto no encontrado.' });
     return null;
@@ -837,7 +844,7 @@ app.get('/api/portal/projects/:id', requireClientAuth, async (req, res) => {
       // Sin el responsable: quién del equipo hace cada tarea es reparto
       // interno y no viaja al portal del cliente.
       taskService.getTasksForClient(project.id),
-      projectUpdateService.getUpdatesByProject(project.id),
+      projectUpdateService.getUpdatesByProject(project.id, { forClient: true }),
       financeLedgerService.listScheduleByLead(project.lead_id)
     ]);
 
@@ -857,7 +864,7 @@ async function loadOwnedUpdateAttachment(req, res) {
   const project = await loadOwnedProject(req, res);
   if (!project) return null;
 
-  const update = await projectUpdateService.getUpdateById(req.params.updateId);
+  const update = await projectUpdateService.getUpdateById(req.params.updateId, { forClient: true });
   if (!update || update.project_id !== project.id || !update.attachment_filename) {
     res.status(404).json({ error: 'Adjunto no encontrado.' });
     return null;
@@ -6970,6 +6977,18 @@ app.delete('/api/tasks/:id', requireAuth, requirePermission('projects.view'), as
   }
 });
 
+/** La línea de tiempo del proyecto: cobros (sin importes), entregas y avances. */
+app.get('/api/projects/:id/timeline', requireAuth, requirePermission('projects.view'), async (req, res) => {
+  try {
+    const timeline = await projectTimelineService.getForProject(req.params.id);
+    if (!timeline) return res.status(404).json({ error: 'Proyecto no encontrado.' });
+    res.json(timeline);
+  } catch (error) {
+    console.error('❌ Error al armar la línea de tiempo del proyecto:', error);
+    res.status(500).json({ error: 'Error al armar la línea de tiempo.', details: error.message });
+  }
+});
+
 /**
  * Línea de tiempo: listado de hitos/actualizaciones de un proyecto
  */
@@ -7024,14 +7043,17 @@ app.post('/api/projects/:id/updates', requireAuth, requirePermission('projects.v
 
 /**
  * Cronograma de pagos del proyecto: alimenta el selector "se libera con la
- * cuota…" del formulario de avances y la vista de cobros del proyecto.
+ * cuota…" del formulario de avances. Se arma campo por campo y SIN el importe:
+ * la fila entera de Finanzas viajaba a quien solo tiene `projects.view`.
  */
 app.get('/api/projects/:id/payments', requireAuth, requirePermission('projects.view'), async (req, res) => {
   try {
     const project = await projectService.getProjectById(req.params.id);
     if (!project) return res.status(404).json({ error: 'Proyecto no encontrado.' });
-    const payments = await financeLedgerService.listScheduleByLead(project.lead_id);
-    res.json({ payments });
+    const schedule = await financeLedgerService.listScheduleByLead(project.lead_id);
+    res.json({
+      payments: schedule.map(({ id, code, cuota, estado, due_date }) => ({ id, code, cuota, estado, due_date }))
+    });
   } catch (error) {
     console.error('❌ Error al obtener el cronograma del proyecto:', error);
     res.status(500).json({ error: 'Error al obtener el cronograma del proyecto.', details: error.message });
@@ -7310,9 +7332,7 @@ app.put('/api/deliverables/:id', requireAuth, requirePermission('deliverables.vi
  * Marca la entrega: cuándo, por qué canal y, si se quiere, con una copia del
  * archivo entregado (multipart, campo "attachment").
  *
- * No se exige que la cuota esté verificada: entregar sin el pago confirmado
- * pasa, y taparlo sería peor que registrarlo — el tablero lo muestra como
- * "Entregado sin cobrar", que es lo que es.
+ * Exige que Finanzas haya verificado la cuota (409 si no): ver `deliveryGate.js`.
  */
 app.post('/api/deliverables/:id/deliver', requireAuth, requirePermission('deliverables.view'), uploadDeliverableAttachment, async (req, res) => {
   try {

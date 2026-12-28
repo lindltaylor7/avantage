@@ -157,6 +157,7 @@ código diciendo cosas distintas. El test las exige desde `20261125000000`.
 | `20261220000000_create_session_revocations.js` | Crea `session_revocations` (el id de la última fila es la versión de sesión vigente; cada fila dice quién cerró todas las sesiones y cuándo) y el permiso `sessions.manage`, sembrado solo al rol Administrador. |
 | `20261221000000_alter_session_revocations_add_user.js` | Agrega `session_revocations.user_id`: a quién alcanza el corte (NULL = a todos). Sin llave foránea a propósito: borrar la cuenta no puede volver general su corte ni borrar la fila. |
 | `20261222000000_create_user_access_schedules.js` | Crea `user_access_schedules`: los días y horas en que cada persona puede usar el panel (sin fila = sin límite). Va aparte de `work_schedule`, que la edita su dueño y no bloquea nada. |
+| `20261228000000_create_project_manager_role.js` | Crea el rol **Gestor de Proyectos** con `projects.view`, `projects.pay` y `deliverables.view`, sin asignárselo a nadie. Es un punto de partida: se ajusta desde Roles y Permisos, y si ya existe un rol con ese nombre no lo toca. |
 
 ### Cronograma de pagos y entregables bloqueados
 

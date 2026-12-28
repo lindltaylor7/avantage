@@ -352,13 +352,23 @@ antes de tocar el arranque de producción.
   el trabajo ya registrado — las tareas quedan sueltas). Elegir un entregable filtra el tablero de
   tareas del proyecto. Un entregable sin tareas tiene `task_progress: null`, no 0 (`taskProgress()`):
   un plan que recién se arma no es un plan atrasado.
-  **Desde Proyectos no se ve ni se registra nada del cobro del entregable**: ni la cuota atada, ni su
-  estado, ni el estado operativo que sale de cruzarlos (`por_entregar`, `sin_cobrar`), ni el bloqueo
-  por pago. El filtro vive en el servidor (`forProjectView()` en `deliverableService.js`, y la ruta
+  **Desde Proyectos solo se ve si el cliente pagó** (`client_payment`: `pagado` · `en_revision` ·
+  `no_pagado` · `sin_cuota`, desde el 28/12/2026), porque de eso depende si ya se puede entregar. Ni
+  la cuota atada, ni su código, ni ningún importe. El filtro vive en el servidor (`forProjectView()` en `deliverableService.js`, y la ruta
   de alta ni siquiera lee `incomeId`), no escondiendo campos en la pantalla: lo que no viaja no se
   puede filtrar después por error. Atar la cuota es del módulo de Entregables, que es el que tiene
   el permiso para ver el dinero. Es la misma regla de "en Proyectos no se muestran importes",
   llevada a la asociación completa.
+- **La línea de tiempo del proyecto cruza cobros, entregas y avances** (`projectTimeline.js`,
+  `GET /api/projects/:id/timeline`, `ProjectTimeline.vue`, con la ubicación en
+  `src/projectTimelineLayout.js`). **Sin tabla propia**: son fechas de `deliverables`,
+  `finance_income`, `signed_contracts` y `project_updates`. Lo que no tiene fecha se lista al pie. Las
+  tareas no salen porque no guardan plazo ni fecha de término. En el celular es una lista.
+  El **avance** cuenta tareas y entregas (`projectProgress.js` y su espejo en `src/`), y la columna
+  muestra «📦 2/5» con la próxima entrega. Las entregas del contrato **se copian solas al nacer** el
+  proyecto (`importContractPlan`); si el contrato se carga después, sigue estando el botón.
+  **Los importes del cliente no viajan** a las rutas de Proyectos: los pide solo el portal, con
+  `forClient: true` (`getProjectById`, `getUpdateById`, `getUpdatesByProject`).
 - Cuando **nace un proyecto** sale un aviso automático al equipo (`projectNoticeService.js`): correo
   + campana del panel con el cliente, el tema, la fecha límite y si queda bloqueado esperando la
   verificación del primer pago (nombrado por su **código**, nunca por su monto). Se dispara desde
@@ -665,16 +675,14 @@ antes de tocar el arranque de producción.
   archivo, en `uploads/deliverables/`). `status` guarda solo `pendiente`/`entregado`: el estado
   operativo se **deriva** en cada lectura cruzándolo con el estado de la cuota —`entregado`,
   `sin_cobrar` (salió el trabajo y Finanzas no verificó), `por_entregar` (ya se cobró y falta
-  entregar) y `pendiente`— porque ese dato lo mueve Finanzas desde su propia pantalla. Sin cuota
-  atada no hay nada que esperar del cobro.
-  **Una cuota atada que todavía no se pagó (`finance_income.estado = 'pendiente'`) impide marcar el
-  entregable como entregado**: entregar ahí es regalar el trabajo. La regla es
-  `blocksDelivery()` en `deliverableService.js`, se aplica en `markDelivered()` (la ruta responde
+  entregar) y `pendiente`— porque ese dato lo mueve Finanzas desde su propia pantalla.
+  **No se entrega nada hasta que Finanzas VERIFIQUE la cuota** (decisión del 28/12/2026; antes
+  bastaba con `pagado`), y en un proyecto que viene de un lead un entregable **sin cuota atada
+  tampoco se entrega**: los importados del contrato llegan sin ella y salían gratis. Un proyecto libre
+  (`lead_id` nulo) sin cuota no se frena. La regla es `deliveryBlockReason()` en `deliveryGate.js`, se aplica en `markDelivered()` (la ruta responde
   409) y viaja a la pantalla en `delivery_blocked`/`delivery_blocked_reason`, que es lo único que
   mira la vista — el botón que se ve y la regla que se aplica no pueden decir cosas distintas.
-  Una cuota `pagado` (el cliente pagó y Finanzas todavía no da el visto bueno) **sí** deja entregar:
-  esa diferencia es un trámite interno, no una deuda del cliente, y la entrega queda registrada como
-  `sin_cobrar`, que es justamente para lo que existe ese estado.
+  `sin_cobrar` queda para lo que ya se había entregado antes de esa regla.
   Como la verificación ocurre en Finanzas —otra pantalla, casi siempre otra persona—, al verificar
   una cuota sale un **aviso automático al equipo** (`paymentNoticeService.js`): correo + campana del
   panel con los datos del cliente, el pago y los entregables atados a esa cuota, marcando cuáles
