@@ -4,6 +4,7 @@ import { db } from '../db/connection.js';
 import { uploadDir as projectUploadDir } from '../middleware/upload.js';
 import { avatarUrlFor } from './userService.js';
 import { projectProgress } from './projectProgress.js';
+import { WorkItemService, unlinkWorkFiles } from './workItemService.js';
 import {
   DEFAULT_PROJECT_TYPE,
   academicFieldsFor,
@@ -239,7 +240,7 @@ export class ProjectService {
       .select(
         'projects.*',
         db.raw('COUNT(tasks.id) as total_tasks'),
-        db.raw("SUM(CASE WHEN tasks.status = 'completado' THEN 1 ELSE 0 END) as completed_tasks")
+        db.raw("SUM(CASE WHEN tasks.status IN ('completado', 'revisado') THEN 1 ELSE 0 END) as completed_tasks")
       )
       .leftJoin('tasks', 'tasks.project_id', 'projects.id')
       .where('projects.client_email', email)
@@ -271,7 +272,7 @@ export class ProjectService {
         db.raw('MAX(leader.avatar_filename) as leader_avatar_filename'),
         db.raw('MAX(lead.full_name) as client_name'),
         db.raw('COUNT(tasks.id) as total_tasks'),
-        db.raw("SUM(CASE WHEN tasks.status = 'completado' THEN 1 ELSE 0 END) as completed_tasks")
+        db.raw("SUM(CASE WHEN tasks.status IN ('completado', 'revisado') THEN 1 ELSE 0 END) as completed_tasks")
       )
       .leftJoin('tasks', 'tasks.project_id', 'projects.id')
       .leftJoin('users as leader', 'leader.id', 'projects.leader_id')
@@ -323,7 +324,7 @@ export class ProjectService {
         db.raw('MAX(leader.name) as leader_name'),
         db.raw('MAX(lead.university) as university'),
         db.raw('COUNT(tasks.id) as total_tasks'),
-        db.raw("SUM(CASE WHEN tasks.status = 'completado' THEN 1 ELSE 0 END) as completed_tasks")
+        db.raw("SUM(CASE WHEN tasks.status IN ('completado', 'revisado') THEN 1 ELSE 0 END) as completed_tasks")
       )
       .leftJoin('tasks', 'tasks.project_id', 'projects.id')
       .where('projects.id', id)
@@ -455,8 +456,10 @@ export class ProjectService {
       .where({ project_id: id })
       .whereNotNull('attachment_filename')
       .select('attachment_filename');
+    const workFiles = await new WorkItemService().filenamesOfProject(id);
 
     await db('projects').where({ id }).del();
+    unlinkWorkFiles(workFiles);
 
     for (const { attachment_filename: filename } of attachments) {
       fs.unlink(path.join(projectUploadDir, filename), () => {});

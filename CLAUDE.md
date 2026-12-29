@@ -517,6 +517,21 @@ antes de tocar el arranque de producción.
   lado: dos iniciales sobre un color no identifican a nadie. Y **al portal del cliente no viaja**
   (`getTasksForClient()`): quién del equipo hace cada cosa es reparto interno, y el filtro va en el
   servidor porque lo que no viaja no se puede filtrar después por error.
+- **Entregables y actividades se reparten, se pagan y se siguen igual** (`workItemService.js`,
+  `workPay.js` y `workStatus.js` con su espejo en `src/`, `WorkItemModal.vue`, `/api/work/:kind/:id`).
+  Las «actividades» de la pantalla son las `tasks` de siempre. Cada una tiene quién la hace, quién la
+  revisa (opcional), cuánto cobra cada uno (opcional) y sus archivos (`work_files`).
+  Son **cuatro estados y no uno**, porque los mueven personas distintas: el **trabajo** (Por hacer ·
+  Haciendo · Hecho · Revisado; en un entregable es `work_status`, no `status`, que dice si se entregó),
+  si el **cliente pagó** (`client_payment`, derivado de la cuota), si al **equipo se le liquidó**
+  (`settlementState()`, derivado de `*_settled_at` de cada persona) y si **se entregó**. Una actividad
+  hereda el pago del cliente y la entrega de su entregable; suelta, no tiene ninguno de los dos.
+  Lo revisado cuenta como hecho: se pregunta con `isWorkDone()`, nunca con `=== 'completado'`.
+  **Liquidar es una marca** (Finanzas → Liquidaciones, `finance.view`) y no resta en `getOverview()`:
+  el desembolso se registra en Salarios, y sumarlo aquí lo descontaría dos veces. Lo ya liquidado no
+  deja cambiar persona ni monto, ni borrar la fila (409). Los montos se fijan con `projects.pay` y
+  viajan solo por `/work`: `tasks.*` y `deliverables.*` pasan por `withoutPay()`. Al portal del cliente
+  no llega nada de esto y «revisado» se le muestra como completado.
 - **Los seis estados de un proyecto viven en un solo sitio**: el catálogo en `src/projectStatus.js`
   (orden, clave de CSS y qué significa cada uno, con test) y la paleta en `src/style.css`, junto al
   sistema de píldoras del panel. Estaban escritos DOS veces —la lista y el mapa a clases en

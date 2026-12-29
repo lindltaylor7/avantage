@@ -1,3 +1,5 @@
+import { isWorkDone } from './workStatus.js';
+
 /**
  * El avance de un proyecto, contando sus tareas Y sus entregas.
  *
@@ -15,7 +17,7 @@ export function projectProgress(tasks = [], deliverables = []) {
   const withTasks = new Set(tasks.map((t) => Number(t.deliverable_id)).filter(Boolean));
 
   let total = tasks.length;
-  let done = tasks.filter((t) => t.status === 'completado' || delivered.has(Number(t.deliverable_id))).length;
+  let done = tasks.filter((t) => isWorkDone(t.status) || delivered.has(Number(t.deliverable_id))).length;
   for (const item of deliverables) {
     if (withTasks.has(Number(item.id))) continue;
     total += 1;

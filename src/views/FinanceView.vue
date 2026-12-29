@@ -75,6 +75,7 @@ import IncomeTab from './finance/IncomeTab.vue';
 import JournalTab from './finance/JournalTab.vue';
 import FixedExpensesTab from './finance/FixedExpensesTab.vue';
 import SalariesTab from './finance/SalariesTab.vue';
+import SettlementsTab from './finance/SettlementsTab.vue';
 import CommissionsTab from './finance/CommissionsTab.vue';
 import { loadFinanceOptions } from './finance/incomeOptions.js';
 
@@ -88,7 +89,8 @@ const TABS = [
   { key: 'fixed', label: 'Gastos Fijos', icon: '🏢', component: FixedExpensesTab },
   { key: 'salaries', label: 'Salarios', icon: '🧾', component: SalariesTab },
   // Al lado de Salarios a propósito: la comisión se devenga acá y se paga allá.
-  { key: 'commissions', label: 'Comisiones', icon: '💰', component: CommissionsTab }
+  { key: 'commissions', label: 'Comisiones', icon: '💰', component: CommissionsTab },
+  { key: 'settlements', label: 'Liquidaciones', icon: '🤝', component: SettlementsTab }
 ];
 
 const activeTab = ref('overview');

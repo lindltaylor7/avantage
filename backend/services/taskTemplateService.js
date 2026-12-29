@@ -1,4 +1,5 @@
 import { db } from '../db/connection.js';
+import { TaskService } from './taskService.js';
 
 /**
  * Plantillas de tareas: conjuntos de tareas guardados con un nombre (y, si
@@ -179,7 +180,7 @@ export class TaskTemplateService {
     return {
       imported: rows.length,
       skipped: template.items.length - rows.length,
-      tasks: await db('tasks').where({ project_id: projectId }).orderBy('created_at', 'asc').orderBy('id', 'asc')
+      tasks: await new TaskService().getTasksByProject(projectId)
     };
   }
 }

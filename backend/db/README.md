@@ -158,6 +158,7 @@ código diciendo cosas distintas. El test las exige desde `20261125000000`.
 | `20261221000000_alter_session_revocations_add_user.js` | Agrega `session_revocations.user_id`: a quién alcanza el corte (NULL = a todos). Sin llave foránea a propósito: borrar la cuenta no puede volver general su corte ni borrar la fila. |
 | `20261222000000_create_user_access_schedules.js` | Crea `user_access_schedules`: los días y horas en que cada persona puede usar el panel (sin fila = sin límite). Va aparte de `work_schedule`, que la edita su dueño y no bloquea nada. |
 | `20261228000000_create_project_manager_role.js` | Crea el rol **Gestor de Proyectos** con `projects.view`, `projects.pay` y `deliverables.view`, sin asignárselo a nadie. Es un punto de partida: se ajusta desde Roles y Permisos, y si ya existe un rol con ese nombre no lo toca. |
+| `20261229000000_create_work_item_tracking.js` | Agrega a `deliverables` y a `tasks` quién hace y quién revisa (`assignee_user_id`, `reviewer_user_id`), cuánto cobra cada uno (`*_cost`, nulo = sin costo) y cuándo y quién se lo liquidó (`*_settled_at`, `*_settled_by`). Agrega `deliverables.work_status` —el avance del trabajo, aparte de `status`, que dice si se entregó— y crea `work_files`, los archivos de cada entregable o actividad. |
 
 ### Cronograma de pagos y entregables bloqueados
 

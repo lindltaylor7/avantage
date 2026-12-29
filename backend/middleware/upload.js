@@ -182,6 +182,42 @@ export function uploadDeliverableAttachment(req, res, next) {
 export { deliverableDir };
 
 /**
+ * Los productos de un entregable o de una actividad: los archivos con los que
+ * trabaja el equipo. Aparte de la copia de lo entregado, que es otra cosa: uno
+ * es el trabajo y el otro, lo que salió hacia el cliente.
+ */
+const workFileDir = path.join(uploadsBase, 'work-files');
+fs.mkdirSync(workFileDir, { recursive: true });
+
+export const MAX_WORK_FILES = 10;
+
+const workFileUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, workFileDir),
+    filename: (req, file, cb) => {
+      cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${path.extname(file.originalname).slice(0, 20)}`);
+    }
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 }
+}).array('files', MAX_WORK_FILES);
+
+export function uploadWorkFiles(req, res, next) {
+  workFileUpload(req, res, (err) => {
+    if (err) {
+      const message = err.code === 'LIMIT_FILE_SIZE'
+        ? 'Cada archivo puede pesar hasta 25 MB.'
+        : err.code === 'LIMIT_UNEXPECTED_FILE'
+          ? `Se pueden subir hasta ${MAX_WORK_FILES} archivos a la vez.`
+          : 'Error al subir los archivos: ' + err.message;
+      return res.status(400).json({ error: message });
+    }
+    next();
+  });
+}
+
+export { workFileDir };
+
+/**
  * El contrato firmado que devuelve el cliente.
  *
  * Carpeta propia por lo mismo que la de Entregables: son cosas con ciclos de

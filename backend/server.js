@@ -14,6 +14,7 @@ import { LeadRoutingService } from './services/leadRoutingService.js';
 import { ProjectService } from './services/projectService.js';
 import { normalizeProjectType, projectTypeLabel, requiresAcademicFields } from './services/projectType.js';
 import { TaskService } from './services/taskService.js';
+import { WorkItemService, unlinkWorkFiles } from './services/workItemService.js';
 import { ProjectTeamPaymentService } from './services/projectTeamPaymentService.js';
 import { TaskTemplateService } from './services/taskTemplateService.js';
 import { QuoteService } from './services/quoteService.js';
@@ -98,7 +99,7 @@ import { accessScheduleService } from './services/accessScheduleService.js';
 import { blockedMessage, isAccessAdmin, normalizeDays } from './services/accessSchedule.js';
 import { signToken, requireAuth, requirePermission, requireAnyPermission, signGoogleOAuthState, verifyGoogleOAuthState, signClientToken, requireClientAuth } from './middleware/auth.js';
 
-import { uploadProjectUpdateAttachment, uploadDir, uploadDeliverableAttachment, deliverableDir, uploadFinanceReceipt, uploadFinanceFile, uploadEmailAttachments, uploadSignedContract, uploadAvatar, financeReceiptDir, whatsappMediaDir, campaignAdImageDir, signedContractDir, avatarDir } from './middleware/upload.js';
+import { uploadProjectUpdateAttachment, uploadDir, uploadDeliverableAttachment, deliverableDir, uploadWorkFiles, workFileDir, uploadFinanceReceipt, uploadFinanceFile, uploadEmailAttachments, uploadSignedContract, uploadAvatar, financeReceiptDir, whatsappMediaDir, campaignAdImageDir, signedContractDir, avatarDir } from './middleware/upload.js';
 import { db } from './db/connection.js';
 import { loadWinningStatuses } from './services/salesFunnelStage.js';
 
@@ -270,7 +271,8 @@ const projectService = new ProjectService({
 });
 const projectTimelineService = new ProjectTimelineService();
 const projectTeamPaymentService = new ProjectTeamPaymentService();
-const taskService = new TaskService();
+const workItemService = new WorkItemService();
+const taskService = new TaskService({ workItems: workItemService });
 const taskTemplateService = new TaskTemplateService();
 const quoteService = new QuoteService();
 const contractTemplateService = new ContractTemplateService();
@@ -6799,10 +6801,134 @@ app.patch('/api/tasks/:id/assignee', requireAuth, requirePermission('projects.vi
     const task = await taskService.setTaskAssignee(req.params.id, req.body?.assigneeUserId ?? null);
     res.json({ task });
   } catch (error) {
-    if (error.code === 'INVALID_ASSIGNEE') return res.status(400).json({ error: error.message });
-    if (error.code === 'NOT_IN_TEAM') return res.status(409).json({ error: error.message, code: error.code });
+    if (sendWorkError(res, error)) return;
     console.error('❌ Error al asignar el responsable de la tarea:', error);
     res.status(500).json({ error: 'Error al asignar el responsable de la tarea.', details: error.message });
+  }
+});
+
+/* ---------- Quién hace, quién revisa, cuánto cobra y qué archivos dejó ---------- */
+/*
+ * Lo mismo para un entregable y para una actividad: `:kind` es `deliverables` o
+ * `tasks`. Trabajarlos pide `projects.view`; ver y fijar montos, `projects.pay`;
+ * liquidar es de Finanzas (`finance.view`).
+ */
+
+/** Responde los errores de las reglas del trabajo. `false` si es otra cosa. */
+function sendWorkError(res, error) {
+  const status = { INVALID_WORK: 400, NOT_IN_TEAM: 409, SETTLED: 409, NOTHING_TO_SETTLE: 409 }[error.code];
+  if (!status) return false;
+  res.status(status).json({ error: error.message, code: error.code });
+  return true;
+}
+
+function canSeeWorkPay(user) {
+  return ['projects.pay', 'finance.view'].some((key) => user?.permissions?.includes(key));
+}
+
+/** La fila de la ruta, si existe y su proyecto se puede trabajar. */
+async function findWorkItem(req, res) {
+  const row = await workItemService.find(req.params.kind, req.params.itemId);
+  if (!row) {
+    res.status(404).json({ error: 'Ese trabajo ya no existe.' });
+    return null;
+  }
+  return await guardProjectManageable(row.project_id, res) ? row : null;
+}
+
+app.get('/api/projects/:id/work', requireAuth, requirePermission('projects.view'), async (req, res) => {
+  try {
+    res.json(await workItemService.listForProject(req.params.id, { withPay: canSeeWorkPay(req.user) }));
+  } catch (error) {
+    console.error('❌ Error al obtener el trabajo del proyecto:', error);
+    res.status(500).json({ error: 'Error al obtener el trabajo del proyecto.', details: error.message });
+  }
+});
+
+app.put('/api/work/:kind/:itemId', requireAuth, requirePermission('projects.view'), async (req, res) => {
+  try {
+    const { status, assigneeUserId, reviewerUserId, assigneeCost, reviewerCost } = req.body || {};
+    const conMontos = assigneeCost !== undefined || reviewerCost !== undefined;
+    if (conMontos && !req.user.permissions?.includes('projects.pay')) {
+      return res.status(403).json({ error: 'No tienes permiso para fijar lo que se le paga al equipo.' });
+    }
+    if (!await findWorkItem(req, res)) return;
+    const { kind, itemId } = req.params;
+    await workItemService.update(kind, itemId, { status, assigneeUserId, reviewerUserId, assigneeCost, reviewerCost });
+    res.json({ item: await workItemService.getItem(kind, itemId, { withPay: canSeeWorkPay(req.user) }) });
+  } catch (error) {
+    if (sendWorkError(res, error)) return;
+    console.error('❌ Error al guardar el trabajo:', error);
+    res.status(500).json({ error: 'Error al guardar los cambios.', details: error.message });
+  }
+});
+
+app.post('/api/work/:kind/:itemId/files', requireAuth, requirePermission('projects.view'), uploadWorkFiles, async (req, res) => {
+  // Multer ya los dejó en disco: si no se registran, no los referencia nadie.
+  const files = req.files || [];
+  let saved = false;
+  try {
+    if (!await findWorkItem(req, res)) return;
+    if (files.length === 0) return res.status(400).json({ error: 'Elige al menos un archivo.' });
+    const { kind, itemId } = req.params;
+    await workItemService.addFiles(kind, itemId, files, { uploadedBy: req.user.id });
+    saved = true;
+    res.status(201).json({ item: await workItemService.getItem(kind, itemId, { withPay: canSeeWorkPay(req.user) }) });
+  } catch (error) {
+    console.error('❌ Error al guardar los archivos del trabajo:', error);
+    res.status(500).json({ error: 'Error al guardar los archivos.', details: error.message });
+  } finally {
+    if (!saved) unlinkWorkFiles(files.map((file) => file.filename));
+  }
+});
+
+app.get('/api/work-files/:id', requireAuth, requirePermission('projects.view'), async (req, res) => {
+  try {
+    const file = await workItemService.getFile(req.params.id);
+    if (!file) return res.status(404).json({ error: 'Ese archivo ya no existe.' });
+    res.download(path.join(workFileDir, file.filename), file.original_name, (error) => {
+      if (error && !res.headersSent) res.status(404).json({ error: 'El archivo ya no está en el servidor.' });
+    });
+  } catch (error) {
+    console.error('❌ Error al descargar el archivo del trabajo:', error);
+    res.status(500).json({ error: 'Error al descargar el archivo.', details: error.message });
+  }
+});
+
+app.delete('/api/work-files/:id', requireAuth, requirePermission('projects.view'), async (req, res) => {
+  try {
+    const file = await workItemService.getFile(req.params.id);
+    if (!file) return res.status(404).json({ error: 'Ese archivo ya no existe.' });
+    if (!await guardProjectManageable(file.project_id, res)) return;
+    await workItemService.removeFile(file);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('❌ Error al eliminar el archivo del trabajo:', error);
+    res.status(500).json({ error: 'Error al eliminar el archivo.', details: error.message });
+  }
+});
+
+/** Lo que se le debe al equipo por entregables y actividades, y lo ya pagado. */
+app.get('/api/finance/work-settlements', requireAuth, requirePermission('finance.view'), async (req, res) => {
+  try {
+    res.json(await workItemService.listSettlements());
+  } catch (error) {
+    console.error('❌ Error al obtener las liquidaciones:', error);
+    res.status(500).json({ error: 'Error al obtener las liquidaciones.', details: error.message });
+  }
+});
+
+/** Marca (o deshace) que a quien hizo o revisó el trabajo ya se le pagó. */
+app.patch('/api/finance/work-settlements/:kind/:itemId/:side', requireAuth, requirePermission('finance.view'), async (req, res) => {
+  try {
+    const { kind, itemId, side } = req.params;
+    if (!await workItemService.find(kind, itemId)) return res.status(404).json({ error: 'Ese trabajo ya no existe.' });
+    await workItemService.setSettled(kind, itemId, side, req.body?.settled, { actorId: req.user.id });
+    res.json({ item: await workItemService.getItem(kind, itemId, { withPay: true }) });
+  } catch (error) {
+    if (sendWorkError(res, error)) return;
+    console.error('❌ Error al liquidar el trabajo:', error);
+    res.status(500).json({ error: 'Error al registrar la liquidación.', details: error.message });
   }
 });
 
@@ -6864,6 +6990,7 @@ app.delete('/api/projects/:id/deliverables/:deliverableId', requireAuth, require
     }
     res.json({ success: true });
   } catch (error) {
+    if (sendWorkError(res, error)) return;
     console.error('❌ Error al quitar el entregable del proyecto:', error);
     res.status(400).json({ error: error.message || 'Error al quitar el entregable.' });
   }
@@ -6957,6 +7084,7 @@ app.patch('/api/tasks/:id/status', requireAuth, requirePermission('projects.view
     }
     res.json({ task });
   } catch (error) {
+    if (sendWorkError(res, error)) return;
     console.error('❌ Error al actualizar la tarea:', error);
     res.status(500).json({ error: 'Error al actualizar la tarea.', details: error.message });
   }
@@ -6972,6 +7100,7 @@ app.delete('/api/tasks/:id', requireAuth, requirePermission('projects.view'), as
     await taskService.deleteTask(req.params.id);
     res.json({ success: true });
   } catch (error) {
+    if (sendWorkError(res, error)) return;
     console.error('❌ Error al eliminar la tarea:', error);
     res.status(500).json({ error: 'Error al eliminar la tarea.', details: error.message });
   }
@@ -7405,6 +7534,7 @@ app.delete('/api/deliverables/:id', requireAuth, requirePermission('deliverables
     console.log(`[Entregables] Entregable #${req.params.id} eliminado por ${req.user.email}`);
     res.json({ success: true });
   } catch (error) {
+    if (sendWorkError(res, error)) return;
     console.error('❌ Error al eliminar el entregable:', error);
     res.status(500).json({ error: 'Error al eliminar el entregable.', details: error.message });
   }

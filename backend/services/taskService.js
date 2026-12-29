@@ -1,6 +1,8 @@
 import { db } from '../db/connection.js';
 import { avatarUrlFor } from './userService.js';
-import { projectTeamRoleFor } from './projectTeam.js';
+import { WorkItemService, unlinkWorkFiles } from './workItemService.js';
+import { withoutPay } from './workPay.js';
+import { isWorkDone } from './workStatus.js';
 
 /**
  * Servicio de acceso a datos para las tareas de un proyecto (lista de
@@ -18,6 +20,10 @@ import { projectTeamRoleFor } from './projectTeam.js';
  * fijar un pago por el proyecto.
  */
 export class TaskService {
+  constructor({ workItems = new WorkItemService() } = {}) {
+    this.workItems = workItems;
+  }
+
   async createTask(projectId, title, { deliverableId = null } = {}) {
     const [id] = await db('tasks').insert({
       project_id: projectId,
@@ -77,12 +83,15 @@ export class TaskService {
       assignee_user_id: _id,
       assignee_name: _name,
       assignee_avatar_url: _avatar,
+      reviewer_user_id: _reviewer,
+      status,
       ...task
-    }) => task);
+      // La revisión es interna: para el cliente, revisado es hecho.
+    }) => ({ ...task, status: isWorkDone(status) ? 'completado' : status }));
   }
 
   async updateTaskStatus(id, status) {
-    await db('tasks').where({ id }).update({ status });
+    await this.workItems.update('tasks', id, { status });
     return this.getTaskById(id);
   }
 
@@ -117,42 +126,17 @@ export class TaskService {
    * resolverlo.
    */
   async setTaskAssignee(id, userId) {
-    const task = await this.getTaskById(id);
-    if (!task) return null;
-
-    if (userId === null || userId === undefined || userId === '') {
-      await db('tasks').where({ id }).update({ assignee_user_id: null });
-      return this.getTaskById(id);
-    }
-
-    const assigneeId = Number(userId);
-    if (!Number.isInteger(assigneeId)) throw assigneeError('La persona indicada no es válida.', 'INVALID_ASSIGNEE');
-
-    // Quitarle la tarea a quien ya salió del equipo pasa por la rama de
-    // arriba; acá solo llega quien se quiere PONER como responsable.
-    if (Number(task.assignee_user_id) !== assigneeId) {
-      const user = await db('users').where({ id: assigneeId }).first('id', 'name');
-      if (!user) throw assigneeError('Esa cuenta ya no existe en el panel.', 'INVALID_ASSIGNEE');
-
-      const project = await db('projects').where({ id: task.project_id }).first('id', 'leader_id');
-      const collaboratorIds = await db('project_collaborators')
-        .where({ project_id: task.project_id })
-        .pluck('user_id');
-
-      if (!projectTeamRoleFor(assigneeId, { leaderId: project?.leader_id, collaboratorIds })) {
-        throw assigneeError(
-          `${user.name} no está en el equipo de este proyecto: agrégalo como líder o colaborador antes de darle una tarea.`,
-          'NOT_IN_TEAM'
-        );
-      }
-    }
-
-    await db('tasks').where({ id }).update({ assignee_user_id: assigneeId });
-    return this.getTaskById(id);
+    const updated = await this.workItems.update('tasks', id, { assigneeUserId: userId ?? null });
+    return updated ? this.getTaskById(id) : null;
   }
 
   async deleteTask(id) {
-    return db('tasks').where({ id }).del();
+    const task = await db('tasks').where({ id }).first();
+    if (!task) return 0;
+    const files = await this.workItems.prepareRemoval('tasks', task);
+    const deleted = await db('tasks').where({ id }).del();
+    unlinkWorkFiles(files);
+    return deleted;
   }
 
   /**
@@ -165,7 +149,7 @@ export class TaskService {
       .whereNotNull('deliverable_id')
       .select('deliverable_id')
       .count('* as total')
-      .sum({ done: db.raw("CASE WHEN status = 'completado' THEN 1 ELSE 0 END") })
+      .sum({ done: db.raw("CASE WHEN status IN ('completado', 'revisado') THEN 1 ELSE 0 END") })
       .groupBy('deliverable_id');
 
     const byDeliverable = new Map();
@@ -208,18 +192,10 @@ function invalidDeliverable(message) {
 }
 
 /**
- * Dos errores distintos porque se arreglan distinto: `INVALID_ASSIGNEE` es un
- * id que no existe (400, error de quien llama) y `NOT_IN_TEAM` es una persona
- * real que no trabaja este proyecto (409, algo que se resuelve agregándola al
- * equipo). El mismo reparto que `setAmount()` en los pagos al equipo.
+ * La URL de la foto se arma en cada lectura, nunca se guarda (`avatarUrlFor`).
+ * Los montos no salen por acá: estas rutas solo piden `projects.view`, y van
+ * por `/api/projects/:id/work`, que mira el permiso.
  */
-function assigneeError(message, code) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
-/** La URL de la foto se arma en cada lectura, nunca se guarda (`avatarUrlFor`). */
 function withAssignee({ assignee_avatar_filename: avatarFilename, ...row }) {
-  return { ...row, assignee_avatar_url: avatarUrlFor(avatarFilename) };
+  return { ...withoutPay(row), assignee_avatar_url: avatarUrlFor(avatarFilename) };
 }

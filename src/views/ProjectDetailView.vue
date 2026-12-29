@@ -59,7 +59,7 @@
           <p>
             El primer pago ({{ project.initial_payment?.code }}) está en estado
             <strong>{{ project.initial_payment?.estado }}</strong>. Hasta que Finanzas lo
-            verifique, este proyecto es de solo lectura: no se pueden crear tareas, asignar
+            verifique, este proyecto es de solo lectura: no se pueden crear actividades, asignar
             equipo ni publicar avances.
           </p>
         </div>
@@ -129,12 +129,14 @@
         <div class="teampay-head">
           <h3 style="font-size: 0.95rem; color: var(--accent-cyan);">💰 Pagos al equipo</h3>
           <span class="teampay-total">
-            Total comprometido: <strong>{{ money(teamPayTotals.total) }}</strong>
+            Monto general: <strong>{{ money(teamPayTotals.total) }}</strong>
+            · Por entregables y actividades: <strong>{{ money(workPay.total) }}</strong>
           </span>
         </div>
         <p class="form-hint teampay-note">
-          Cuánto se le va a pagar a cada persona por este proyecto. Es el compromiso acordado:
-          el desembolso se registra en Finanzas → Salarios, con su estado y su comprobante.
+          El monto general por persona, si se acuerda uno por todo el proyecto. Va aparte de lo que
+          se fija en cada entregable y actividad: no pongas el mismo pago en los dos sitios.
+          Es el compromiso: el desembolso se registra en Finanzas → Salarios.
         </p>
 
         <p v-if="teamPayError" class="teampay-error">{{ teamPayError }}</p>
@@ -148,6 +150,10 @@
             <span class="teampay-role" :class="'is-' + row.role">{{ row.role_label }}</span>
             <strong>{{ row.name }}</strong>
             <small v-if="row.updated_by_name">· lo fijó {{ row.updated_by_name }}</small>
+            <small v-if="workPay.byUser.has(row.user_id)">
+              · por entregables y actividades {{ money(workPay.byUser.get(row.user_id).total) }}
+              (liquidado {{ money(workPay.byUser.get(row.user_id).settled) }})
+            </small>
           </div>
           <div class="teampay-fields">
             <div class="teampay-amount">
@@ -187,17 +193,17 @@
       <div class="glass-panel" style="padding: 1.25rem 1.5rem; margin-bottom: 1.5rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
           <h3 style="font-size: 0.95rem; color: var(--accent-cyan);">📈 Avance del Proyecto</h3>
-          <strong style="color: var(--text-main);">{{ progressPercentage }}% ({{ completedCount }}/{{ tasks.length }} tareas<template v-if="deliverables.length > 0"> · {{ deliveredCount }}/{{ deliverables.length }} entregas</template>)</strong>
+          <strong style="color: var(--text-main);">{{ progressPercentage }}% ({{ completedCount }}/{{ tasks.length }} actividades<template v-if="deliverables.length > 0"> · {{ deliveredCount }}/{{ deliverables.length }} entregas</template>)</strong>
         </div>
         <div class="metric-bar-bg">
           <div class="metric-bar-fill" :style="{ width: progressPercentage + '%', background: progressColor(progressPercentage) }"></div>
         </div>
       </div>
 
-      <!-- Tabs: Tareas / Línea de Tiempo -->
+      <!-- Tabs: Actividades / Línea de Tiempo -->
       <div class="tab-bar">
         <button type="button" class="tab-button" :class="{ active: activeTab === 'tasks' }" @click="activeTab = 'tasks'">
-          🗂️ Tablero de Tareas
+          🗂️ Tablero de Actividades
         </button>
         <button type="button" class="tab-button" :class="{ active: activeTab === 'timeline' }" @click="activeTab = 'timeline'">
           📅 Línea de Tiempo
@@ -208,8 +214,8 @@
         <!-- Plan de entregas del proyecto. Es el mismo que trabaja el módulo de
              Entregables (de ahí salen el estado y el cruce con el cobro), pero
              visto desde adentro: acá cada entregable es el PAQUETE DE TRABAJO
-             que hay que terminar, con sus tareas y su avance. Al elegir uno, el
-             tablero de abajo se queda solo con sus tareas. -->
+             que hay que terminar, con sus actividades y su avance. Al elegir uno, el
+             tablero de abajo se queda solo con sus actividades. -->
         <div class="glass-panel deliverables-panel">
           <div class="deliverables-head">
             <h3 class="deliverables-title">📦 Entregables del proyecto</h3>
@@ -260,7 +266,7 @@
             <template v-if="contractPlanAvailable > 0">
               Puedes traer los del contrato con el botón de arriba.
             </template>
-            <template v-else>Agrega el primero para empezar a colgarle tareas.</template>
+            <template v-else>Agrega el primero para empezar a colgarle actividades.</template>
           </p>
 
           <div v-else class="deliverable-cards">
@@ -275,33 +281,33 @@
               <button
                 type="button"
                 class="deliverable-card-main"
-                :title="`Ver solo las tareas de ${item.title}`"
+                :title="`Ver solo las actividades de ${item.title}`"
                 @click="deliverableFilter = String(deliverableFilter) === String(item.id) ? 'all' : item.id"
               >
                 <span class="deliverable-card-title">{{ item.title }}</span>
-                <!-- Del cobro, solo si el cliente pagó: es lo que decide si ya
-                     se puede entregar. Los importes no viajan. -->
                 <span class="deliverable-card-meta">
                   <span v-if="item.due_date">📅 {{ formatDate(item.due_date) }}</span>
                   <span v-if="item.is_overdue" class="deliverable-tag is-bad">fuera de fecha</span>
-                  <span v-if="item.status === 'entregado'" class="deliverable-tag is-ok">entregado</span>
-                  <span
-                    v-if="CLIENT_PAYMENT[item.client_payment]"
-                    class="deliverable-tag"
-                    :class="CLIENT_PAYMENT[item.client_payment].tone"
-                    :title="CLIENT_PAYMENT[item.client_payment].hint"
-                  >{{ CLIENT_PAYMENT[item.client_payment].label }}</span>
                 </span>
                 <span class="deliverable-card-tasks">
                   <template v-if="item.task_total > 0">
-                    🗂️ {{ item.task_done }}/{{ item.task_total }} tareas ({{ item.task_progress }}%)
+                    🗂️ {{ item.task_done }}/{{ item.task_total }} actividades ({{ item.task_progress }}%)
                   </template>
-                  <template v-else>Sin tareas todavía</template>
+                  <template v-else>Sin actividades todavía</template>
                 </span>
                 <span v-if="item.task_total > 0" class="deliverable-bar">
                   <span class="deliverable-bar-fill" :style="{ width: item.task_progress + '%' }"></span>
                 </span>
               </button>
+              <div class="deliverable-work">
+                <WorkItemSummary
+                  :item="workOf('deliverables', item)" show-status
+                  :client-payment="item.client_payment" :delivered="item.status === 'entregado'"
+                />
+                <button type="button" class="btn-secondary deliverable-btn" @click="openWork('deliverables', item)">
+                  ✏️ Responsable, revisor y archivos
+                </button>
+              </div>
               <div v-if="canLinkIncome && item.client_payment" class="deliverable-income">
                 <select
                   v-if="payments.length > 0"
@@ -322,14 +328,14 @@
               <button
                 type="button"
                 class="deliverable-remove"
-                title="Quitar del plan (las tareas no se borran)"
+                title="Quitar del plan (las actividades no se borran)"
                 :disabled="isLocked"
                 @click="removeDeliverable(item)"
               >✕</button>
             </article>
           </div>
 
-          <!-- Filtro del tablero. "Sueltas" existe para que las tareas internas
+          <!-- Filtro del tablero. "Sueltas" existe para que las actividades internas
                (coordinar con el asesor, revisar formato) no desaparezcan por no
                pertenecer a ninguna entrega. -->
           <div v-if="deliverables.length > 0" class="deliverable-filters">
@@ -342,10 +348,10 @@
           </div>
         </div>
 
-        <!-- Agregar tarea (todo) -->
+        <!-- Agregar actividad (todo) -->
         <div class="glass-panel" style="padding: 1.25rem 1.5rem; margin-bottom: 1.5rem;">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem;">
-            <h3 style="font-size: 0.95rem; color: var(--accent-cyan);">📝 Agregar Tarea</h3>
+            <h3 style="font-size: 0.95rem; color: var(--accent-cyan);">📝 Agregar Actividad</h3>
             <button type="button" class="btn-secondary" style="padding: 0.35rem 0.8rem; font-size: 0.8rem;" @click="openTemplates">
               📋 Plantillas
             </button>
@@ -369,8 +375,8 @@
           </form>
         </div>
 
-        <!-- Un proyecto sin tareas arranca con la plantilla que le toca (la de
-             su universidad, si hay): se ven las tareas antes de importarlas. -->
+        <!-- Un proyecto sin actividades arranca con la plantilla que le toca (la de
+             su universidad, si hay): se ven las actividades antes de importarlas. -->
         <div v-if="suggestedTemplate" class="template-suggestion">
           <div class="template-suggestion-main">
             <h4>
@@ -378,7 +384,7 @@
               <span v-if="suggestedTemplate.university" class="template-chip">{{ suggestedTemplate.university }}</span>
             </h4>
             <p class="template-suggestion-hint">
-              Este proyecto todavía no tiene tareas. La plantilla
+              Este proyecto todavía no tiene actividades. La plantilla
               {{ suggestedTemplate.university ? `de ${suggestedTemplate.university}` : 'general' }}
               trae {{ suggestedTemplate.items.length }}:
             </p>
@@ -391,14 +397,14 @@
           </div>
           <div class="template-suggestion-actions">
             <button class="btn-primary" style="width: auto; padding: 0.5rem 1.1rem;" :disabled="isLocked || isImporting" @click="importTemplate(suggestedTemplate)">
-              {{ isImporting ? 'Importando...' : 'Usar estas tareas' }}
+              {{ isImporting ? 'Importando...' : 'Usar estas actividades' }}
             </button>
             <button class="btn-secondary" style="padding: 0.5rem 1.1rem;" @click="openTemplates">Ver otras</button>
           </div>
         </div>
 
         <!--
-          Dos vistas sobre las MISMAS tareas, igual que las dos pestañas de
+          Dos vistas sobre las MISMAS actividades, igual que las dos pestañas de
           Entregables y las dos vistas del Setter Funnel: el Kanban contesta
           "¿qué está en curso?" y se arrastra; la tabla contesta "¿qué falta de
           cada entregable?", que en el Kanban obliga a recorrer las tres
@@ -411,8 +417,8 @@
           distinto.
         -->
         <div class="tasks-viewbar">
-          <h3 class="tasks-viewbar-title">🗂️ Tareas</h3>
-          <div class="tasks-viewbar-modes" role="group" aria-label="Cómo ver las tareas">
+          <h3 class="tasks-viewbar-title">🗂️ Actividades</h3>
+          <div class="tasks-viewbar-modes" role="group" aria-label="Cómo ver las actividades">
             <button
               type="button"
               class="tasks-viewbar-mode"
@@ -437,7 +443,7 @@
           <table v-if="visibleTasks.length > 0" class="tasks-table">
             <thead>
               <tr>
-                <th class="tt-col-task">Tarea</th>
+                <th class="tt-col-task">Actividad</th>
                 <th class="tt-col-status">Estado</th>
                 <th class="tt-col-deliverable">Entregable</th>
                 <th class="tt-col-assignee">Responsable</th>
@@ -459,9 +465,9 @@
                     <span class="tt-group-name" :title="group.hint">{{ group.icon }} {{ group.label }}</span>
                     <!-- El conteo y el avance van SIEMPRE, también plegado: un
                          grupo cerrado que no dice qué tiene adentro esconde
-                         tareas en silencio. -->
+                         actividades en silencio. -->
                     <span class="tt-group-count">
-                      {{ group.summary.total }} {{ group.summary.total === 1 ? 'tarea' : 'tareas' }}
+                      {{ group.summary.total }} {{ group.summary.total === 1 ? 'actividad' : 'actividades' }}
                       · {{ group.summary.done }} completada{{ group.summary.done === 1 ? '' : 's' }}
                     </span>
                     <span class="tt-group-bar" :title="`${group.summary.percent}% de avance`">
@@ -481,19 +487,20 @@
                 :key="task.id"
                 class="tt-row"
               >
-                <td class="tt-cell-task" data-label="Tarea">
+                <td class="tt-cell-task" data-label="Actividad">
                   <span class="tt-rail" aria-hidden="true"></span>
                   <label class="tt-check">
                     <input
                       type="checkbox"
-                      :checked="task.status === 'completado'"
+                      :checked="isWorkDone(task.status)"
                       :disabled="isLocked"
                       @change="toggleComplete(task, $event.target.checked)"
                     />
-                    <span class="tt-task-title" :class="{ 'is-done': task.status === 'completado' }" :title="task.title">
+                    <span class="tt-task-title" :class="{ 'is-done': isWorkDone(task.status) }" :title="task.title">
                       {{ task.title }}
                     </span>
                   </label>
+                  <WorkItemSummary class="tt-work" :item="workOf('tasks', task)" v-bind="deliveryOf(task)" />
                 </td>
 
                 <!-- La celda entera se tiñe del estado, como en el tablero de
@@ -527,10 +534,10 @@
                 </td>
 
                 <!--
-                  Quién hace esta tarea. Las opciones son el EQUIPO del
+                  Quién hace esta actividad. Las opciones son el EQUIPO del
                   proyecto —el líder y sus colaboradores— y no las cuentas del
-                  panel: una tarea la hace quien lleva este proyecto, y
-                  ofrecerlas todas es cómo se termina con una tarea a nombre de
+                  panel: una actividad la hace quien lleva este proyecto, y
+                  ofrecerlas todas es cómo se termina con una actividad a nombre de
                   alguien que no la va a mirar nunca. El servidor aplica la
                   misma regla: lo que acá no se ofrece entra igual por la API.
                 -->
@@ -541,7 +548,7 @@
                     :class="{ 'is-loose': !task.assignee_user_id }"
                     :value="task.assignee_user_id || ''"
                     :disabled="isLocked"
-                    :title="task.assignee_name ? `Responsable: ${task.assignee_name}` : 'Esta tarea todavía no tiene responsable'"
+                    :title="task.assignee_name ? `Responsable: ${task.assignee_name}` : 'Esta actividad todavía no tiene responsable'"
                     @change="assignTask(task, $event.target.value)"
                   >
                     <option value="">👤 Sin responsable</option>
@@ -555,12 +562,13 @@
                 </td>
 
                 <td class="tt-cell-actions" data-label="">
-                  <button v-if="!isLocked" type="button" class="tt-delete" title="Eliminar tarea" @click="removeTask(task)">✕</button>
+                  <button type="button" class="task-detail-btn" title="Revisor, pagos y archivos" :aria-label="`Detalle de ${task.title}`" @click="openWork('tasks', task)">✏️</button>
+                  <button v-if="!isLocked" type="button" class="tt-delete" title="Eliminar actividad" @click="removeTask(task)">✕</button>
                 </td>
               </tr>
 
               <!--
-                Alta rápida, al pie de SU grupo. La tarea nace ya colgada del
+                Alta rápida, al pie de SU grupo. La actividad nace ya colgada del
                 entregable del grupo, que es el dato que más se olvida cargar
                 cuando se escribe arriba y después hay que corregir fila por
                 fila. El formulario grande de arriba se queda: es por donde se
@@ -574,8 +582,8 @@
                       v-model="quickTask[group.key]"
                       type="text"
                       class="tt-add-input"
-                      :placeholder="`Agregar tarea en ${group.label}…`"
-                      :aria-label="`Agregar una tarea en ${group.label}`"
+                      :placeholder="`Agregar actividad en ${group.label}…`"
+                      :aria-label="`Agregar una actividad en ${group.label}`"
                       :disabled="quickTaskSaving === group.key"
                       @keydown.esc="quickTask[group.key] = ''"
                     />
@@ -595,11 +603,11 @@
           </table>
 
           <p v-else class="tt-empty">
-            No hay tareas que mostrar con el filtro de entregable que está puesto.
+            No hay actividades que mostrar con el filtro de entregable que está puesto.
           </p>
         </div>
 
-        <!-- Kanban de Tareas -->
+        <!-- Kanban de Actividades -->
         <div v-else class="task-board">
           <div
             v-for="col in TASK_COLUMNS"
@@ -627,17 +635,17 @@
                 <label class="task-checkbox-row">
                   <input
                     type="checkbox"
-                    :checked="task.status === 'completado'"
+                    :checked="isWorkDone(task.status)"
                     :disabled="isLocked"
                     @change="toggleComplete(task, $event.target.checked)"
                   />
-                  <span :style="{ textDecoration: task.status === 'completado' ? 'line-through' : 'none', opacity: task.status === 'completado' ? 0.6 : 1 }">
+                  <span :style="{ textDecoration: isWorkDone(task.status) ? 'line-through' : 'none', opacity: isWorkDone(task.status) ? 0.6 : 1 }">
                     {{ task.title }}
                   </span>
                 </label>
-                <button v-if="!isLocked" class="task-delete-btn" title="Eliminar tarea" @click="removeTask(task)">✕</button>
+                <button v-if="!isLocked" class="task-delete-btn" title="Eliminar actividad" @click="removeTask(task)">✕</button>
 
-                <!-- De qué entregable es esta tarea. Se ve siempre (si no, al
+                <!-- De qué entregable es esta actividad. Se ve siempre (si no, al
                      mirar el tablero completo no habría forma de saber para qué
                      entrega es cada cosa) y se puede cambiar sin reescribirla. -->
                 <select
@@ -646,7 +654,7 @@
                   :class="{ 'is-loose': !task.deliverable_id }"
                   :value="task.deliverable_id || ''"
                   :disabled="isLocked"
-                  :title="task.deliverable_id ? deliverableById.get(task.deliverable_id)?.title : 'Esta tarea no cuelga de ningún entregable'"
+                  :title="task.deliverable_id ? deliverableById.get(task.deliverable_id)?.title : 'Esta actividad no cuelga de ningún entregable'"
                   @click.stop
                   @change="moveTaskToDeliverable(task, $event.target.value)"
                 >
@@ -654,24 +662,14 @@
                   <option v-for="item in deliverables" :key="item.id" :value="item.id">📦 {{ item.title }}</option>
                 </select>
 
-                <!-- Quién la hace, de solo lectura: se reparte en la tabla,
-                     que es donde se ve el equipo entero de un vistazo. Acá se
-                     muestra igual porque un responsable que solo existe en una
-                     de las dos vistas es un dato escondido. -->
-                <span
-                  v-if="task.assignee_name"
-                  class="task-assignee"
-                  :title="`Responsable: ${task.assignee_name}`"
-                >
-                  <span class="task-assignee-dot" :style="{ background: avatarColor(task.assignee_name) }">
-                    {{ initials(task.assignee_name) }}
-                  </span>
-                  {{ task.assignee_name }}
-                </span>
+                <div class="task-card-work">
+                  <WorkItemSummary :item="workOf('tasks', task)" v-bind="deliveryOf(task)" />
+                  <button type="button" class="task-detail-btn" :aria-label="`Detalle de ${task.title}`" @click="openWork('tasks', task)">✏️ Detalle</button>
+                </div>
               </div>
 
               <div v-if="(tasksByColumn[col.key] || []).length === 0" class="kanban-empty">
-                Sin tareas
+                Sin actividades
               </div>
             </div>
           </div>
@@ -761,12 +759,25 @@
         </div>
       </div>
     </div>
-    <!-- Modal: plantillas de tareas -->
+    <WorkItemModal
+      v-if="openWorkItem"
+      :key="`${openWorkItem.kind}-${openWorkItem.id}`"
+      v-bind="openWorkItem.props"
+      :kind="openWorkItem.kind"
+      :team="projectTeam"
+      :can-pay="canSeeTeamPay"
+      :can-deliver="canLinkIncome"
+      :locked="isLocked"
+      @close="openWorkRef = null"
+      @changed="refreshWork"
+    />
+
+    <!-- Modal: plantillas de actividades -->
     <div v-if="showTemplates" class="modal-overlay" @click.self="showTemplates = false">
       <div class="modal-content" style="max-width: 640px;">
         <div class="modal-header">
           <h3 style="font-family: var(--font-heading); font-size: 1.05rem; color: var(--text-main); margin: 0;">
-            📋 Plantillas de tareas
+            📋 Plantillas de actividades
           </h3>
           <button class="btn-secondary" style="padding: 0.3rem 0.75rem;" @click="showTemplates = false">✕ Cerrar</button>
         </div>
@@ -789,7 +800,7 @@
                   <span v-if="template.university" class="template-chip">{{ template.university }}</span>
                 </h4>
                 <p class="template-card-meta">
-                  {{ template.items.length }} tarea(s) · usada {{ template.times_used }} vez(ces)
+                  {{ template.items.length }} actividad(es) · usada {{ template.times_used }} vez(ces)
                   <template v-if="template.created_by_name">· {{ template.created_by_name }}</template>
                 </p>
                 <ul class="template-preview">
@@ -807,15 +818,15 @@
           </div>
           <p v-else class="template-empty">
             {{ templates.length === 0
-              ? 'Todavía no hay plantillas guardadas. Arma las tareas de un proyecto y guárdalas acá abajo.'
+              ? 'Todavía no hay plantillas guardadas. Arma las actividades de un proyecto y guárdalas acá abajo.'
               : 'Ninguna plantilla coincide con la búsqueda.' }}
           </p>
 
-          <!-- Guardar las tareas de este proyecto como plantilla nueva -->
+          <!-- Guardar las actividades de este proyecto como plantilla nueva -->
           <div class="template-save">
-            <h4>💾 Guardar las tareas de este proyecto</h4>
+            <h4>💾 Guardar las actividades de este proyecto</h4>
             <p class="template-save-hint">
-              Se guardan las {{ tasks.length }} tarea(s) actuales con su orden. La universidad es opcional:
+              Se guardan las {{ tasks.length }} actividad(es) actuales con su orden. La universidad es opcional:
               sin ella queda como plantilla general.
             </p>
             <div class="template-save-fields">
@@ -831,7 +842,7 @@
               :disabled="tasks.length === 0 || !newTemplate.name.trim() || isSavingTemplate"
               @click="saveCurrentAsTemplate"
             >
-              {{ isSavingTemplate ? 'Guardando...' : `Guardar ${tasks.length} tarea(s) como plantilla` }}
+              {{ isSavingTemplate ? 'Guardando...' : `Guardar ${tasks.length} actividad(es) como plantilla` }}
             </button>
           </div>
         </div>
@@ -859,16 +870,13 @@ const projectsVersion = inject('projectsVersion', null);
 import { projectAssignees, projectAssigneesIsFallback } from '../data/projectRoles.js';
 import { projectTeamMembers } from '../projectTeam.js';
 import { projectProgress } from '../projectProgress.js';
+import { WORK_STATUSES as TASK_COLUMNS, isWorkDone } from '../workStatus.js';
+import { money } from '../workLabels.js';
+import WorkItemModal from '../components/WorkItemModal.vue';
+import WorkItemSummary from '../components/WorkItemSummary.vue';
 import ProjectTimeline from '../components/ProjectTimeline.vue';
-import { avatarColor, initials } from '../avatars.js';
 
 const props = defineProps({ id: { type: String, required: true } });
-
-const TASK_COLUMNS = [
-  { key: 'pendiente', label: 'Pendiente', icon: '📋' },
-  { key: 'en_progreso', label: 'En Progreso', icon: '⚙️' },
-  { key: 'completado', label: 'Completado', icon: '✅' }
-];
 
 const activeTab = ref('tasks');
 const project = ref(null);
@@ -960,13 +968,92 @@ const deliverableForm = reactive({ title: '', dueDate: '' });
 const deliverableSaving = ref(false);
 const deliverableError = ref('');
 
-/** Lo que se dice del cobro en Proyectos: si el cliente pagó, sin importes. */
-const CLIENT_PAYMENT = {
-  pagado: { label: 'Pagó', tone: 'is-ok', hint: 'Finanzas verificó el pago: se puede entregar.' },
-  en_revision: { label: 'Pago en revisión', tone: '', hint: 'El cliente pagó y Finanzas todavía no lo verifica. No se entrega aún.' },
-  no_pagado: { label: 'No pagó', tone: 'is-bad', hint: 'El cliente todavía no paga: no se le entrega.' },
-  sin_cuota: { label: 'Sin cuota', tone: '', hint: 'Falta indicar con qué cuota se cobra: sin eso no se puede entregar.' }
-};
+// ------------------------------- Quién hace, quién revisa, pagos y archivos
+
+/**
+ * Lo que comparten entregables y actividades. Va aparte de `tasks` y de
+ * `deliverables` porque trae los importes, que el servidor solo manda a quien
+ * puede verlos.
+ */
+const work = ref({ deliverables: [], tasks: [] });
+const openWorkRef = ref(null);
+
+async function fetchWork() {
+  const response = await apiFetch(`/api/projects/${props.id}/work`);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Error al obtener los responsables y archivos.');
+  work.value = data;
+}
+
+const workById = computed(() => ({
+  deliverables: new Map(work.value.deliverables.map((w) => [w.id, w])),
+  tasks: new Map(work.value.tasks.map((w) => [w.id, w]))
+}));
+
+/**
+ * El trabajo de una fila. En una actividad manda la fila del tablero, que es la
+ * que cambia al arrastrarla; en un entregable su `status` es otra cosa (si se
+ * entregó), así que solo cuenta lo del trabajo.
+ */
+function workOf(kind, row) {
+  const entry = workById.value[kind].get(row.id);
+  if (kind === 'tasks') return { ...entry, ...row };
+  return entry || { id: row.id, title: row.title, status: 'pendiente', files: [] };
+}
+
+/** Una actividad se cobra y se entrega con su entregable; suelta, con ninguno. */
+function deliveryOf(task) {
+  const parent = deliverableById.value.get(task.deliverable_id);
+  return { clientPayment: parent?.client_payment || null, delivered: parent ? parent.status === 'entregado' : null };
+}
+
+function openWork(kind, row) {
+  openWorkRef.value = { kind, id: row.id };
+}
+
+/** Se arma en cada lectura: tras marcar la entrega, el modal abierto lo refleja. */
+const openWorkItem = computed(() => {
+  if (!openWorkRef.value) return null;
+  const { kind, id } = openWorkRef.value;
+  const row = (kind === 'tasks' ? tasks : deliverables).value.find((item) => item.id === id);
+  if (!row) return null;
+  const delivery = kind === 'tasks'
+    ? deliveryOf(row)
+    : { clientPayment: row.client_payment, delivered: row.status === 'entregado' };
+  return { kind, id, props: { item: workOf(kind, row), ...delivery } };
+});
+
+async function refreshWork() {
+  try {
+    await Promise.all([fetchTasks(), fetchDeliverables()]);
+  } catch (err) {
+    alert('Se guardó, pero no se pudo actualizar la pantalla: ' + err.message);
+  }
+}
+
+/** Relee avances y pagos tras un cambio que YA se guardó: si falla, no se deshace. */
+function refreshPlan() {
+  fetchDeliverables().catch((err) => console.warn('No se pudo releer el plan de entregas:', err.message));
+}
+
+/** Lo que cobra cada quien por trabajo, en céntimos hasta el final. */
+const workPay = computed(() => {
+  const cents = new Map();
+  let total = 0;
+  for (const item of [...work.value.deliverables, ...work.value.tasks]) {
+    for (const side of ['assignee', 'reviewer']) {
+      const cost = Math.round(Number(item[`${side}_cost`] || 0) * 100);
+      if (!cost) continue;
+      total += cost;
+      const own = cents.get(item[`${side}_user_id`]) || { total: 0, settled: 0 };
+      own.total += cost;
+      if (item[`${side}_settled_at`]) own.settled += cost;
+      cents.set(item[`${side}_user_id`], own);
+    }
+  }
+  const byUser = new Map([...cents].map(([id, own]) => [id, { total: own.total / 100, settled: own.settled / 100 }]));
+  return { total: total / 100, byUser };
+});
 
 /*
  * Atar la cuota decide si el trabajo se puede entregar, así que pide el mismo
@@ -1100,7 +1187,7 @@ const tasksByDeliverable = computed(() => {
   }
 
   const resumen = (items) => {
-    const done = items.filter((t) => t.status === 'completado').length;
+    const done = items.filter((t) => isWorkDone(t.status)).length;
     return {
       total: items.length,
       done,
@@ -1158,7 +1245,7 @@ const tasksByColumn = computed(() => {
   return grouped;
 });
 
-const completedCount = computed(() => tasks.value.filter(t => t.status === 'completado').length);
+const completedCount = computed(() => tasks.value.filter(t => isWorkDone(t.status)).length);
 const deliveredCount = computed(() => deliverables.value.filter((d) => d.status === 'entregado').length);
 const progressPercentage = computed(() => projectProgress(tasks.value, deliverables.value));
 
@@ -1238,7 +1325,7 @@ function assigneeOptions(task) {
 
 /** Por qué la lista está vacía y qué hacer: un desplegable sin opciones parece roto. */
 const emptyTeamNote = 'Este proyecto todavía no tiene líder ni colaboradores: '
-  + 'asígnalos arriba, en «Equipo del Proyecto», para poder repartir las tareas.';
+  + 'asígnalos arriba, en «Equipo del Proyecto», para poder repartir las actividades.';
 
 /**
  * Por qué la lista tiene a quien tiene. Las tres respuestas son distintas y se
@@ -1273,11 +1360,6 @@ const teamPay = ref([]);
 const teamPayTotals = ref({ total: 0, conMonto: 0, sinAsignar: 0 });
 const teamPayError = ref('');
 const teamPaySaving = ref(null);
-
-const SOLES = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
-function money(value) {
-  return SOLES.format(Number(value) || 0);
-}
 
 /** Lo guardado (`amount`, `notes`) y lo que se está escribiendo, por separado. */
 function teamPayRow(member) {
@@ -1394,12 +1476,13 @@ async function fetchProject() {
 async function fetchTasks() {
   const response = await apiFetch(`/api/projects/${props.id}/tasks`);
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Error al obtener las tareas.');
+  if (!response.ok) throw new Error(data.error || 'Error al obtener las actividades.');
   tasks.value = data.tasks || [];
 }
 
 async function fetchDeliverables() {
-  const response = await apiFetch(`/api/projects/${props.id}/deliverables`);
+  // Los dos juntos: un entregable sin sus responsables se vería sin repartir.
+  const [response] = await Promise.all([apiFetch(`/api/projects/${props.id}/deliverables`), fetchWork()]);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Error al obtener los entregables.');
   deliverables.value = data.deliverables || [];
@@ -1443,7 +1526,7 @@ async function addDeliverable() {
  */
 async function removeDeliverable(deliverable) {
   const withTasks = deliverable.task_total > 0
-    ? `\n\nSus ${deliverable.task_total} tarea(s) NO se borran: quedan sueltas en el tablero.`
+    ? `\n\nSus ${deliverable.task_total} actividad(es) NO se borran: quedan sueltas en el tablero.`
     : '';
   if (!window.confirm(`¿Quitar "${deliverable.title}" del plan de entregas?${withTasks}`)) return;
 
@@ -1480,11 +1563,11 @@ async function moveTaskToDeliverable(task, deliverableId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deliverableId: deliverableId || null })
     });
-    if (!response.ok) throw new Error((await response.json()).error || 'No se pudo mover la tarea.');
+    if (!response.ok) throw new Error((await response.json()).error || 'No se pudo mover la actividad.');
     await fetchDeliverables();
   } catch (err) {
     task.deliverable_id = previous;
-    alert('No se pudo mover la tarea: ' + err.message);
+    alert('No se pudo mover la actividad: ' + err.message);
   }
 }
 
@@ -1515,6 +1598,7 @@ async function assignTask(task, userId) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'No se pudo asignar el responsable.');
     Object.assign(task, data.task);
+    refreshPlan();
   } catch (err) {
     task.assignee_user_id = previousId;
     task.assignee_name = previousName;
@@ -1565,7 +1649,7 @@ El cliente dejará de verlo en su portal y no se puede deshacer.`)) return;
 async function fetchTemplates() {
   const response = await apiFetch('/api/task-templates');
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Error al obtener las plantillas de tareas.');
+  if (!response.ok) throw new Error(data.error || 'Error al obtener las plantillas de actividades.');
   templates.value = data.templates || [];
   templateUniversities.value = data.universities || [];
 }
@@ -1737,14 +1821,14 @@ async function addTask() {
       body: JSON.stringify({ title, deliverableId: newTaskDeliverableId.value || null })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Error al crear la tarea.');
+    if (!response.ok) throw new Error(data.error || 'Error al crear la actividad.');
     tasks.value.push(data.task);
     newTaskTitle.value = '';
     // El entregable elegido se mantiene: al desglosar una entrega se cargan
     // varias tareas seguidas, y volver a elegirlo cada vez sobra.
     if (data.task.deliverable_id) await fetchDeliverables();
   } catch (err) {
-    alert('No se pudo agregar la tarea: ' + err.message);
+    alert('No se pudo agregar la actividad: ' + err.message);
   }
 }
 
@@ -1788,14 +1872,14 @@ async function addTaskToGroup(group) {
       body: JSON.stringify({ title, deliverableId })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Error al crear la tarea.');
+    if (!response.ok) throw new Error(data.error || 'Error al crear la actividad.');
     tasks.value.push(data.task);
     quickTask[group.key] = '';
     // El avance del entregable lo calcula el servidor: hay que volver a pedirlo
     // o la cabecera del grupo seguiría diciendo el porcentaje de antes.
     if (data.task.deliverable_id) await fetchDeliverables();
   } catch (err) {
-    alert('No se pudo agregar la tarea: ' + err.message);
+    alert('No se pudo agregar la actividad: ' + err.message);
   } finally {
     quickTaskSaving.value = null;
   }
@@ -1806,10 +1890,11 @@ async function removeTask(task) {
   tasks.value = tasks.value.filter(t => t.id !== task.id);
   try {
     const response = await apiFetch(`/api/tasks/${task.id}`, { method: 'DELETE' });
-    if (!response.ok) throw new Error('Error al eliminar la tarea.');
+    if (!response.ok) throw new Error((await response.json()).error || 'Error al eliminar la actividad.');
+    refreshPlan();
   } catch (err) {
     tasks.value = previousTasks;
-    alert('No se pudo eliminar la tarea: ' + err.message);
+    alert('No se pudo eliminar la actividad: ' + err.message);
   }
 }
 
@@ -1843,11 +1928,12 @@ async function moveTaskToStatus(task, newStatus) {
       body: JSON.stringify({ status: newStatus })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Error al actualizar la tarea.');
+    if (!response.ok) throw new Error(data.error || 'Error al actualizar la actividad.');
     task.status = data.task.status;
+    if (task.deliverable_id) refreshPlan();
   } catch (err) {
     task.status = previousStatus;
-    alert('No se pudo actualizar la tarea: ' + err.message);
+    alert('No se pudo actualizar la actividad: ' + err.message);
   }
 }
 
@@ -1983,6 +2069,8 @@ onMounted(() => {
  */
 watch(() => props.id, () => {
   deliverableFilter.value = 'all';
+  openWorkRef.value = null;
+  work.value = { deliverables: [], tasks: [] };
   newTaskTitle.value = '';
   newTaskDeliverableId.value = '';
   draggedTask.value = null;
@@ -2229,16 +2317,17 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
 
 /*
  * La celda de estado va rellena de color con el nombre escrito encima: es la
- * columna que se barre de un vistazo. Los tres rellenos son los MISMOS tokens
+ * columna que se barre de un vistazo. Los rellenos son los MISMOS tokens
  * de la paleta de estados del módulo (`--status-fill-*`) y no una segunda
  * paleta para la misma idea: el gris claro de "todavía no empezó", el ámbar de
- * "en marcha" y el verde de "terminado" ya están validados ahí.
+ * "en marcha", el azul de "hecho" y el verde de "revisado" ya están validados ahí.
  */
 .tt-row td.tt-cell-status { padding: 0; text-align: center; }
 
 .task-status-pendiente { background: var(--status-fill-creado); color: #2B3026; }
 .task-status-en_progreso { background: var(--status-fill-iniciado); color: #3A2A05; }
-.task-status-completado { background: var(--status-fill-entregado); color: #FFFFFF; }
+.task-status-completado { background: var(--status-fill-activo); color: #10324F; }
+.task-status-revisado { background: var(--status-fill-entregado); color: #FFFFFF; }
 
 .tt-status-select {
   display: block;
@@ -2735,8 +2824,9 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
 
 .task-board {
   display: grid;
-  grid-template-columns: repeat(3, minmax(220px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(4, minmax(170px, 1fr));
+  gap: 0.75rem;
+  overflow-x: auto;
 }
 
 @media (max-width: 760px) {
@@ -2866,6 +2956,30 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
   background: var(--surface-2);
 }
 
+.deliverable-work {
+  order: 1;
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0 0.8rem 0.7rem;
+}
+.tt-work { margin: 0.35rem 0 0 1.6rem; }
+.tasks-table .tt-cell-task { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.task-card-work { flex: 1 1 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; margin-top: 0.35rem; }
+.task-detail-btn {
+  padding: 0.15rem 0.35rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+.task-detail-btn:hover { background: var(--surface-2); color: var(--text-main); }
+
 .deliverable-income { order: 1; flex: 1 0 100%; padding: 0 0.8rem 0.7rem; }
 .deliverable-income select { width: 100%; }
 
@@ -2906,7 +3020,6 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
   white-space: nowrap;
 }
 
-.deliverable-tag.is-ok { color: var(--accent-emerald); border-color: rgba(46, 125, 70, 0.4); }
 .deliverable-tag.is-bad { color: var(--accent-rose); border-color: rgba(200, 85, 50, 0.4); }
 
 .deliverable-card-tasks { font-size: 0.76rem; color: var(--text-sub); }
@@ -2973,39 +3086,6 @@ if (projectsVersion) watch(projectsVersion, () => fetchProject());
 }
 
 .task-deliverable-select.is-loose { color: var(--text-muted); border-style: dashed; }
-
-/*
- * El responsable en la tarjeta del Kanban: de solo lectura, con el círculo de
- * `avatars.js` —la misma persona se ve del mismo color en toda la app— y el
- * nombre SIEMPRE escrito al lado: dos iniciales sobre un color no identifican
- * a nadie para quien no conozca la paleta de memoria.
- */
-.task-assignee {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  max-width: 100%;
-  margin-top: 0.35rem;
-  color: var(--text-muted);
-  font-size: 0.72rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.task-assignee-dot {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  color: #FFFFFF;
-  font-size: 0.58rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
 
 @media (max-width: 820px) {
   .deliverable-form { grid-template-columns: 1fr; }

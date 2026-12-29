@@ -1,5 +1,6 @@
 import { db } from '../db/connection.js';
 import { clientPaymentTag, deliveryBlockReason } from './deliveryGate.js';
+import { WorkItemService, unlinkWorkFiles } from './workItemService.js';
 
 /**
  * Módulo "Entregables": el registro operativo de qué hay que entregar en cada
@@ -143,7 +144,8 @@ export class DeliverableService {
    * lugar y tiene que seguir así. `taskService` es quien sabe contar las tareas
    * de cada entregable — acá solo se pegan al plan.
    */
-  constructor({ projectService, taskService, calendarSync = null } = {}) {
+  constructor({ projectService, taskService, calendarSync = null, workItems = new WorkItemService() } = {}) {
+    this.workItems = workItems;
     this.projectService = projectService;
     this.taskService = taskService;
     /*
@@ -462,7 +464,9 @@ export class DeliverableService {
   async remove(id) {
     const existing = await db('deliverables').where({ id }).first();
     if (!existing) return null;
+    const workFiles = await this.workItems.prepareRemoval('deliverables', existing);
     await db('deliverables').where({ id }).del();
+    unlinkWorkFiles(workFiles);
 
     /*
      * Y se quita del calendario de Google, si estaba. Tiene que ser acá y no
