@@ -195,6 +195,19 @@
           </svg>
           <span class="nav-label" v-if="!isCollapsed">Personalidad del Bot</span>
         </router-link>
+
+        <router-link
+          v-if="hasPermission('bot.manage')"
+          to="/admin/rendimiento-bot"
+          class="nav-item"
+          :class="{ 'is-active': $route.path === '/admin/rendimiento-bot' }"
+          @click="closeMobile"
+        >
+          <svg class="nav-icon" style="color: var(--accent-emerald);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 4h18l-7 8v6l-4 2v-8z"/>
+          </svg>
+          <span class="nav-label" v-if="!isCollapsed">Rendimiento del Bot</span>
+        </router-link>
       </div>
 
       <!-- Operaciones y Entregas -->

@@ -420,6 +420,11 @@ export class OllamaService {
     this.anthropicClient = this.anthropicApiKey ? new Anthropic({ apiKey: this.anthropicApiKey }) : null;
   }
 
+  /** El modelo que de verdad contesta, según el proveedor configurado. */
+  get activeModel() {
+    return this.provider === 'anthropic' ? this.anthropicModel : this.chatModel;
+  }
+
   /** ¿Hay credenciales activas para el proveedor de LLM configurado? */
   hasLLM() {
     if (this.provider === 'anthropic') return !!this.anthropicApiKey;
@@ -682,9 +687,11 @@ Detalles adicionales: ${additionalNotes || 'Ninguno'}`;
    * una lógica de respaldo mínima basada en reglas.
    */
   async converseAsAvan({ history, knownAnswers, incomingText, isFirstTurn, toneInstructions, contactName, shortReplies = true, botIdentity, botObjective, promptRules, knowledgeBlock }) {
-    if (!this.hasLLM()) {
-      return this.fallbackConversationTurn(knownAnswers, incomingText, isFirstTurn);
-    }
+    // `error` dice POR QUÉ contestó el guion fijo: sin el motivo, el monitor
+    // cuenta caídas y no deja arreglar ninguna.
+    const fallback = (error) => ({ ...this.fallbackConversationTurn(knownAnswers, incomingText, isFirstTurn), error });
+
+    if (!this.hasLLM()) return fallback(`Falta la clave del proveedor de IA (${this.provider})`);
 
     // Bloques editables desde el panel (Configuración de Avan). Si el equipo
     // los dejó vacíos, se usan los textos por defecto. La ESTRUCTURA de abajo
@@ -822,7 +829,7 @@ Responde ÚNICAMENTE en JSON válido con esta forma exacta (usa null en los camp
       console.log(`🤖 [${this.provider} LLM] Turno conversacional de Avan (${this.provider === 'anthropic' ? this.anthropicModel : this.chatModel})...`);
 
       const parsed = await this._generateJSON(`${systemPrompt}\n\n${userPrompt}`, { timeoutMs: 20000 });
-      if (!parsed.reply) return this.fallbackConversationTurn(knownAnswers, incomingText, isFirstTurn);
+      if (!parsed.reply) return fallback('La IA respondió sin mensaje');
 
       console.log(`✅ [${this.provider} LLM] Turno de Avan generado`);
       return {
@@ -835,7 +842,7 @@ Responde ÚNICAMENTE en JSON válido con esta forma exacta (usa null en los camp
       };
     } catch (err) {
       console.warn(`${this.provider} LLM conversation turn notice:`, err.message);
-      return this.fallbackConversationTurn(knownAnswers, incomingText, isFirstTurn);
+      return fallback(err.message);
     }
   }
 

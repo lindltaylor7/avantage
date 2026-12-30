@@ -1335,6 +1335,12 @@ export function shouldReopenClosedConversation(session, text, now = Date.now()) 
   return true;
 }
 
+/** Un "gracias" o un "ok" de cierre: no espera respuesta. */
+export function isClosingCourtesy(text) {
+  const clean = normalize(String(text || '').trim()).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return !!clean && CLOSING_COURTESY_RE.test(clean);
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -1632,7 +1638,7 @@ function academicProfilePayload(answers) {
 }
 
 export class WhatsappBotService {
-  constructor({ ollamaService, emailService, leadService, whatsappMessageService, settingsService, googleCalendarService, bookingPool = null, scheduledMeetingService, notificationService, handoffService = null, qualityService = null }) {
+  constructor({ ollamaService, emailService, leadService, whatsappMessageService, settingsService, googleCalendarService, bookingPool = null, scheduledMeetingService, notificationService, handoffService = null, qualityService = null, funnelService = null }) {
     this.ollamaService = ollamaService;
     this.emailService = emailService;
     this.leadService = leadService;
@@ -1661,6 +1667,9 @@ export class WhatsappBotService {
     // montar la base. Lo mismo que hace el push con las credenciales de FCM.
     this.handoffService = handoffService;
     this.qualityService = qualityService;
+    // Hasta dónde llega cada conversación (`bot_conversations`). Opcional por
+    // lo mismo que los dos de arriba.
+    this.funnelService = funnelService;
     // wa_id -> { messages: string[], timer: NodeJS.Timeout }, buffer temporal
     // de las burbujas de un contacto mientras se espera el silencio de
     // MESSAGE_DEBOUNCE_MS antes de procesar el turno conversacional.
@@ -1733,6 +1742,7 @@ export class WhatsappBotService {
     this.activity.unshift({ id: randomUUID(), at: new Date().toISOString(), ...entry });
     if (this.activity.length > MAX_ACTIVITY_LOG) this.activity.length = MAX_ACTIVITY_LOG;
     if (this.qualityService) void this.qualityService.record(entry);
+    if (this.funnelService) void this.funnelService.recordActivity(entry);
   }
 
   /**
@@ -1767,8 +1777,18 @@ export class WhatsappBotService {
     return db('whatsapp_bot_sessions').where({ wa_id: waId }).first();
   }
 
+  /**
+   * Avisa al embudo que el contacto escribió. El resumen de un formulario no
+   * cuenta como pregunta de precio: sus preguntas las escribió el anuncio.
+   */
+  _trackInbound(waId, text, { first = false } = {}) {
+    if (!this.funnelService) return;
+    void this.funnelService.inbound(waId, isAdFormMessage(text) ? '' : text, { first });
+  }
+
   async updateSession(waId, data) {
     await db('whatsapp_bot_sessions').where({ wa_id: waId }).update({ ...data, updated_at: db.fn.now() });
+    if (this.funnelService) void this.funnelService.recordSession(waId, data);
   }
 
   /**
@@ -2768,6 +2788,7 @@ export class WhatsappBotService {
     // Por eso el primer turno real se detecta con `started_at`, que solo se
     // llena aquí, y no con la sola existencia de la fila.
     const isFirstTurn = !session || !session.started_at;
+    this._trackInbound(waId, incomingText, { first: isFirstTurn });
 
     if (!session) {
       // La sesión nueva no arranca en blanco: hereda de la ficha del lead lo
@@ -2875,7 +2896,7 @@ export class WhatsappBotService {
       type: 'llm_request',
       waId,
       prompt: incomingText,
-      model: this.ollamaService.chatModel,
+      model: this.ollamaService.activeModel,
       host: this.ollamaService.host
     });
     const startedAt = Date.now();
@@ -2899,6 +2920,11 @@ export class WhatsappBotService {
       source: result.source,
       latencyMs: Date.now() - startedAt
     });
+    // La IA no contestó y salió el guion fijo. La conversación sigue, así que
+    // sin esta línea el bot puede pasar días sin IA y nadie se entera.
+    if (result.source === 'fallback') {
+      this.logActivity({ type: 'llm_fallback', waId, error: result.error || 'La IA no respondió', text: incomingText });
+    }
 
     // Red de seguridad contra la segunda apertura: la conversación ya estaba
     // abierta, así que un "Hola, <nombre>." al inicio de la respuesta sobra.
@@ -3473,6 +3499,7 @@ export class WhatsappBotService {
   async handleWarmupTurn(waId, session, incomingText, { inboundMark = null, lateBatch = false } = {}) {
     const answers = typeof session.answers === 'string' ? JSON.parse(session.answers) : (session.answers || {});
     const text = String(incomingText || '').trim();
+    this._trackInbound(waId, text);
 
     if (isAffirmative(text)) {
       // Si el recordatorio de inactividad le nombró un horario concreto, su
@@ -4265,6 +4292,7 @@ Enlace: ${meeting.meet_link}` : '';
   async handleSchedulingTurn(waId, session, text, { lateBatch = false } = {}) {
     const { scheduling } = this._readScheduling(session);
     const trimmed = (text || '').trim();
+    this._trackInbound(waId, trimmed);
 
     // Un límite de fecha manda sobre todo lo demás del paso, también si llegó
     // en una burbuja tardía: ignorarlo es ofrecerle justo lo que no puede.
@@ -6280,6 +6308,7 @@ ${slotMenuFooter(offered, scheduling.availableDays)}`);
       delete answers.__scheduling;
       delete answers.__notBefore;
       await this.updateSession(waId, { status: 'completed', answers: JSON.stringify(answers) });
+      this.logActivity({ type: 'meeting_confirmed', waId, slot: slot.label });
 
       if (lead) {
         const noteAppend = `\nReunión agendada (${isPhone ? 'telefónica' : 'Meet'}${scheduling.discount ? `, ${scheduling.discount}% dto` : ''}): ${slot.label}` +

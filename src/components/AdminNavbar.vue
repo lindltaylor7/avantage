@@ -355,6 +355,7 @@ const currentPageTitle = computed(() => {
   if (route.path === '/admin/instagram') return 'Interacciones de Instagram';
   if (route.path === '/admin/social') return 'Interacciones de Facebook';
   if (route.path === '/admin/availability') return 'Mi Disponibilidad';
+  if (route.path === '/admin/rendimiento-bot') return 'Rendimiento del Bot';
   if (route.path === '/admin/bot-script') return 'Personalidad de Avan';
   if (route.path === '/admin/reparto') return 'Reparto de Leads';
   if (route.path === '/admin/carreras') return 'Catálogo de Carreras';

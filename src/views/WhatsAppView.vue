@@ -763,6 +763,8 @@ const ACTIVITY_META = {
   buffer: { icon: '📥', label: 'Mensaje agrupado', className: 'activity-buffer' },
   llm_request: { icon: '🧠', label: 'Petición al LLM', className: 'activity-llm' },
   llm_response: { icon: '💬', label: 'Respuesta del LLM', className: 'activity-llm' },
+  llm_fallback: { icon: '⚠️', label: 'La IA no respondió: contestó el guion fijo', className: 'activity-error-card' },
+  meeting_confirmed: { icon: '📅', label: 'Reunión reservada', className: 'activity-ok' },
   send_success: { icon: '✅', label: 'Enviado por WhatsApp', className: 'activity-ok' },
   send_failed: { icon: '❌', label: 'Falló el envío por WhatsApp', className: 'activity-error-card' },
   conversation_turn_failed: { icon: '⚠️', label: 'Error en el turno de conversación', className: 'activity-error-card' },

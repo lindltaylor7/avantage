@@ -3681,6 +3681,27 @@ antes de tocar el arranque de producción.
   que tenía el "100 conversaciones" de la bandeja. Y el test recorre los tipos medidos **contra el
   código del bot**: la clasificación los nombra por su cadena literal, así que un tipo renombrado
   dejaría su cajón en cero sin que nada falle.
+- **Rendimiento del bot** (`/admin/rendimiento-bot`, `BotPerformanceView.vue`, permiso `bot.manage`,
+  `botFunnel.js` —puro, con test— + `botFunnelService.js`, `GET /api/whatsapp/bot/performance`) es la
+  pantalla del monitor de arriba más lo que faltaba: **en qué paso se cae la gente** antes de reservar.
+  El recorrido vive en `bot_conversations`, UNA fila por conversación con la hora de cada hito, y no
+  se deduce de `whatsapp_bot_sessions`: esa guarda solo el paso actual y se borra al reiniciar. Los
+  hitos se cuelgan de los puntos por los que ya pasa todo —`logActivity()` y `updateSession()`— y no
+  de cada sitio que muestra horarios, que son una docena; el test comprueba que esos tipos sigan
+  existiendo en el bot. Empieza vacía y **sin backfill**: el recorrido anterior no quedó escrito en
+  ningún lado, y la comparación con el período anterior sale solo si ese período se registró entero.
+  El paso alcanzado es un **máximo** y los que se quedan son excluyentes, igual que en
+  `leadTraceability.js`; y por la misma razón que allá **la asistencia no es un paso**: su vacío es
+  «sin registrar». El horario que nombra el recordatorio de inactividad cuenta como visto y no como
+  elegido: lo propuso el bot.
+  **«Para atender hoy» no depende de esa tabla** (sale de la sesión, los mensajes y las
+  derivaciones) y cada contacto sale UNA vez, en lo más urgente (`todoListFor()`): repetido, dos
+  personas le escriben a la vez. Las listas respetan la visibilidad del funnel; el embudo son conteos
+  del bot y no de personas, así que va completo.
+  **`llm_fallback` es la IA que no contestó**: el turno sale igual con el guion fijo, así que sin ese
+  evento el bot podía pasar días sin IA sin que se notara. Lleva el motivo, y la cifra no se filtra
+  por anuncio, que escondería una caída general. Cubre los turnos de conversación; los clasificadores
+  del agendamiento caen a sus reglas sin contarse acá.
 - **Un documento se deriva SIEMPRE; lo que se dice una sola vez es el mensaje al contacto.** El
   "una sola vez por conversación" de `handleUnreadableMessage` gobernaba las dos cosas, y así el
   **segundo** archivo no producía absolutamente nada —ni respuesta ni aviso—. Y el segundo es el

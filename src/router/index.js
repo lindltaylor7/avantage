@@ -16,6 +16,7 @@ import CareersView from '../views/CareersView.vue';
 import LeadRoutingView from '../views/LeadRoutingView.vue';
 import LeadReportView from '../views/LeadReportView.vue';
 import GeneralReportView from '../views/GeneralReportView.vue';
+import BotPerformanceView from '../views/BotPerformanceView.vue';
 import SetterReportView from '../views/SetterReportView.vue';
 import NoticesView from '../views/NoticesView.vue';
 import EmailMarketingView from '../views/EmailMarketingView.vue';
@@ -126,6 +127,7 @@ const router = createRouter({
     { path: '/admin/documents', name: 'documents', component: DocumentsView, meta: { requiresAuth: true, permission: 'documents.view' } },
     { path: '/admin/whatsapp', name: 'whatsapp', component: WhatsAppView, meta: { requiresAuth: true, permission: 'whatsapp.view' } },
     { path: '/admin/availability', name: 'availability', component: AvailabilityView, meta: { requiresAuth: true, permission: 'availability.view' } },
+    { path: '/admin/rendimiento-bot', name: 'bot-performance', component: BotPerformanceView, meta: { requiresAuth: true, permission: 'bot.manage' } },
     { path: '/admin/bot-script', name: 'bot-script', component: BotScriptView, meta: { requiresAuth: true, permission: 'bot.manage' } },
 
     // Portal de clientes: login independiente del panel interno (ver clientAuth.js).

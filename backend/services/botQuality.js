@@ -71,6 +71,8 @@ const CLASSIFICATION = {
   garbage_value_ignored: { kind: 'pregunta_no_resuelta', actor: 'bot', severity: 'baja' },
 
   // ── Errores ───────────────────────────────────────────────────────────
+  // Contestó el guion fijo porque la IA falló o no tiene clave.
+  llm_fallback: { kind: 'error', actor: 'bot', severity: 'alta' },
   conversation_turn_failed: { kind: 'error', actor: 'bot', severity: 'alta' },
   turn_error_recovering: { kind: 'error', actor: 'bot', severity: 'alta' },
   turn_recovery_send_failed: { kind: 'error', actor: 'bot', severity: 'alta' },

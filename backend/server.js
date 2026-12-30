@@ -61,9 +61,10 @@ import { WhatsappWebhookService } from './services/whatsappWebhookService.js';
 import { YCloudWebhookService } from './services/ycloudWebhookService.js';
 import { ycloudBalanceAlert } from './services/ycloudBalanceAlert.js';
 import { WhatsappMessageService } from './services/whatsappMessageService.js';
-import { WhatsappBotService } from './services/whatsappBotService.js';
+import { WhatsappBotService, isClosingCourtesy } from './services/whatsappBotService.js';
 import { LeadHandoffService } from './services/leadHandoffService.js';
 import { BotQualityService } from './services/botQualityService.js';
+import { BotFunnelService } from './services/botFunnelService.js';
 import { WhatsappBotSettingsService } from './services/whatsappBotSettingsService.js';
 import { MetaEmbeddedSignupService } from './services/metaEmbeddedSignupService.js';
 import { AdvisorAvailabilityService } from './services/advisorAvailabilityService.js';
@@ -425,7 +426,8 @@ const documentService = new DocumentService({ quoteService, contractService });
  */
 const leadHandoffService = new LeadHandoffService({ leadService, routingService: leadRoutingService });
 const botQualityService = new BotQualityService();
-const whatsappBotService = new WhatsappBotService({ ollamaService, emailService, leadService, whatsappMessageService, settingsService: whatsappBotSettingsService, googleCalendarService, bookingPool: bookingPoolService, scheduledMeetingService, notificationService, handoffService: leadHandoffService, qualityService: botQualityService });
+const botFunnelService = new BotFunnelService({ leadService, handoffService: leadHandoffService, qualityService: botQualityService, isCourtesy: isClosingCourtesy });
+const whatsappBotService = new WhatsappBotService({ ollamaService, emailService, leadService, whatsappMessageService, settingsService: whatsappBotSettingsService, googleCalendarService, bookingPool: bookingPoolService, scheduledMeetingService, notificationService, handoffService: leadHandoffService, qualityService: botQualityService, funnelService: botFunnelService });
 const whatsappWebhookService = new WhatsappWebhookService({ botService: whatsappBotService });
 const ycloudWebhookService = new YCloudWebhookService({ botService: whatsappBotService });
 
@@ -5034,6 +5036,22 @@ app.get('/api/whatsapp/bot/quality', requireAuth, requirePermission('bot.manage'
   } catch (error) {
     console.error('Error al leer el monitor de calidad del bot:', error);
     res.status(500).json({ error: 'No se pudo leer el monitor de calidad del bot.' });
+  }
+});
+
+/**
+ * «Rendimiento del bot»: el embudo hasta la reunión, a quién hay que atender
+ * hoy y si la IA está contestando. Mismo permiso que el guion, que es lo que
+ * se corrige con esto; las listas respetan además la visibilidad del funnel.
+ */
+app.get('/api/whatsapp/bot/performance', requireAuth, requirePermission('bot.manage'), async (req, res) => {
+  try {
+    const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+    const source = req.query.source ? String(req.query.source) : '';
+    res.json(await botFunnelService.report({ days, source, viewer: req.user }));
+  } catch (error) {
+    console.error('Error al leer el rendimiento del bot:', error);
+    res.status(500).json({ error: 'No se pudo leer el rendimiento del bot.' });
   }
 });
 
