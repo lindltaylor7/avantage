@@ -42,7 +42,7 @@ El APK para el equipo:
 
 Hace falta una Mac con Xcode. Con un Apple ID gratuito la app **deja de abrir a
 los 7 días** y hay que reinstalarla; con Apple Developer (99 USD al año) dura un
-año. iOS 13 o superior.
+año. iOS 15 o superior (lo exige Firebase).
 
 **Desde el código** (lo más directo):
 
