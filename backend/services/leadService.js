@@ -1542,8 +1542,9 @@ export class LeadService {
    * closer al ganar— y los sellos nunca pisan un valor ya puesto, así que lo
    * que se elige acá manda: el lead queda asociado a esas dos personas desde
    * antes del pase y del cierre. De `setter_user_id` cuelga la comisión de la
-   * setter, que se calcula al ganar con quien figure entonces; cambiarla
-   * después no reescribe una comisión ya devengada.
+   * setter, que se calcula al ganar con quien figure entonces; en una venta ya
+   * ganada, corregirlas registra la comisión si faltaba, pero no reescribe una
+   * ya devengada.
    *
    * Como `assignLead()`, verifica el área comercial en el servidor y no mueve
    * el funnel.
@@ -1567,6 +1568,7 @@ export class LeadService {
     }
 
     await db('leads').where({ id }).update({ [column]: user ? user.id : null });
+    await this.commissions.registerIfMissing(id);
     return this.getLeadById(id);
   }
 
@@ -1581,6 +1583,9 @@ export class LeadService {
    * nombre sigan yendo juntos— hecha en una sola consulta. Tampoco mueve el
    * funnel. `canSee` filtra los leads que quien la pide no puede ver: un id
    * ajeno en la lista se saltea, no se asigna a ciegas.
+   *
+   * A diferencia de la ficha, acá NO se registran comisiones que falten: el
+   * lote suele traer ventas viejas y repartir no puede generar deudas de golpe.
    */
   async bulkSetLeadTeam(leadIds, team = {}, { canSee = () => true } = {}) {
     const ids = [...new Set((Array.isArray(leadIds) ? leadIds : []).map(Number))]

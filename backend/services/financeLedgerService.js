@@ -211,6 +211,11 @@ function emptyOverview({ from = '', to = '', banks = BANCOS } = {}) {
  * pestañas de ingresos/diario calculan el ITF automáticamente.
  */
 export class FinanceLedgerService {
+  /** `commissionService` llega inyectado: ese módulo ya importa este. */
+  constructor({ commissionService = null } = {}) {
+    this.commissions = commissionService;
+  }
+
   /**
    * Directorio ligero de leads para el selector de la pestaña INGRESOS, con el
    * precio total del cierre (si ya se registró) y cuánto se lleva cobrado en
@@ -270,6 +275,8 @@ export class FinanceLedgerService {
     }
 
     await db('leads').where({ id: leadId }).update({ total_amount: value });
+    // Una venta ganada sin precio se quedó sin comisión: con el precio ya se puede.
+    await this.commissions?.registerIfMissing(leadId);
     return db('leads').where({ id: leadId }).first();
   }
 

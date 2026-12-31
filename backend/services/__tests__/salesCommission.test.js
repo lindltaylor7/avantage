@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commissionAmount, commissionEligibility, SETTER_COMMISSION_PERCENT } from '../commissionService.js';
+import { canRegisterLate, commissionAmount, commissionEligibility, SETTER_COMMISSION_PERCENT } from '../commissionService.js';
 import { setterSeal } from '../leadService.js';
 
 /*
@@ -64,4 +64,18 @@ test('un traspaso con precio registrado sí comisiona, y sobre el total de la ve
   assert.equal(ok, true);
   assert.equal(base, 4800.5);
   assert.equal(commissionAmount(base, SETTER_COMMISSION_PERCENT), 96.01);
+});
+
+test('la comisión que falta se completa solo en una venta en pie y con closer', () => {
+  const winningStatuses = new Set(['ganado', 'col_final']);
+  const lead = { status: 'ganado', closer_user_id: 7, deal_cancelled_at: null };
+  const can = (patch, hasProject = false) => canRegisterLate({ ...lead, ...patch }, { winningStatuses, hasProject });
+
+  assert.equal(can({}), true);
+  assert.equal(can({ status: 'col_final' }), true);
+  assert.equal(can({ status: 'en_negociacion' }), false, 'todavía no se ganó');
+  assert.equal(can({ status: 'en_negociacion' }, true), true, 'con proyecto abierto es una venta');
+  assert.equal(can({ status: 'perdido' }, true), false);
+  assert.equal(can({ deal_cancelled_at: new Date() }), false, 'el cierre se cayó');
+  assert.equal(can({ closer_user_id: null }), false, 'sin closer no se sabe si hubo traspaso');
 });

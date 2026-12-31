@@ -382,7 +382,7 @@ const scheduledMeetingService = new ScheduledMeetingService({ googleCalendarServ
 // `calendarSyncService.js`.
 const calendarSyncService = new CalendarSyncService({ googleCalendarService, userService });
 const financeService = new FinanceService();
-const financeLedgerService = new FinanceLedgerService();
+const financeLedgerService = new FinanceLedgerService({ commissionService });
 const financeOptionService = new FinanceOptionService();
 // El Reporte General lee la caja del mismo resumen que Finanzas: así las dos
 // pantallas no pueden decir cifras distintas.

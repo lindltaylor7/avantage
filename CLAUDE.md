@@ -3507,6 +3507,10 @@ antes de tocar el arranque de producción.
   con quien registró el cierre. No comisiona si no hay setter sellado, si lo cerró la misma persona
   que lo trabajó, o si la venta no tiene `total_amount`, y el motivo queda en el log
   (`commissionEligibility()`).
+  Si a una venta **ya ganada** se le corrige la setter, el closer o el precio, la comisión que faltaba
+  se registra sola (`registerIfMissing()`), salvo en un cierre caído o sin closer. Hay **una** comisión
+  de setter por venta: cambiar a la setter después no crea otra ni mueve la que ya existe. La asignación
+  masiva no lo hace, porque un lote con ventas viejas generaría deudas de golpe.
   Nace desde `leadService.updateLeadStatus()` y no desde la ruta de cierre: hay más de un camino a
   la etapa final —el modal de cierre con el primer pago y el arrastre en el Kanban de un lead que ya
   lo tenía— y puesta en cada ruta, a la tercera se le olvida (misma razón que el aviso de proyecto

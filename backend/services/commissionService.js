@@ -5,6 +5,7 @@ import {
   receiptRowsFromFiles,
   unlinkQuiet
 } from './financeLedgerService.js';
+import { isLostStatus, loadWinningStatuses } from './salesFunnelStage.js';
 
 /**
  * Comisiones por venta cerrada.
@@ -156,6 +157,17 @@ export function commissionEligibility(lead) {
 }
 
 /**
+ * ¿Es una venta en pie a la que se le puede registrar la comisión que falte?
+ *
+ * Pide el closer además de lo de siempre: sin él no se puede saber si hubo
+ * traspaso, y `commissionEligibility()` lo daría por bueno.
+ */
+export function canRegisterLate(lead, { winningStatuses, hasProject }) {
+  if (!lead || lead.deal_cancelled_at || !lead.closer_user_id) return false;
+  return winningStatuses.has(lead.status) || (hasProject && !isLostStatus(lead.status));
+}
+
+/**
  * ¿Esta cuota cobrada genera comisión de cobranza? Devuelve el motivo cuando
  * no, igual que la de la setter.
  *
@@ -175,8 +187,8 @@ export class CommissionService {
    * Registra la comisión de la setter por un lead recién ganado. Devuelve la
    * fila creada, la que ya existía, o null con el motivo si no corresponde.
    *
-   * Es idempotente: un lead comisiona una sola vez por persona y rol (índice
-   * único en la tabla), así que reabrir y volver a cerrar una venta no paga dos
+   * Es idempotente: una venta tiene UNA comisión de setter, sea de quien sea.
+   * Reabrirla y volver a cerrarla, o cambiarle la setter después, no paga dos
    * veces.
    */
   async registerForWonLead(lead) {
@@ -184,7 +196,7 @@ export class CommissionService {
     if (!elegible.ok) return { commission: null, reason: elegible.reason };
 
     const existente = await db('sales_commissions')
-      .where({ lead_id: lead.id, user_id: lead.setter_user_id, role: 'setter' })
+      .where({ lead_id: lead.id, role: 'setter' })
       .first();
     if (existente) return { commission: existente, reason: null };
 
@@ -208,6 +220,28 @@ export class CommissionService {
     });
 
     return { commission: await this.getById(id), reason: null };
+  }
+
+  /**
+   * Registra la comisión que faltaba en una venta YA ganada, después de
+   * corregirle la setter, el closer o el precio. Sin esto, lo que no estaba
+   * cargado al ganar se quedaba sin comisión para siempre.
+   *
+   * No lanza: la corrección de la ficha ya se guardó y no puede fallar por esto.
+   */
+  async registerIfMissing(leadId) {
+    try {
+      const lead = await db('leads').where({ id: leadId }).first();
+      const project = await db('projects').where({ lead_id: leadId }).first('id');
+      const winningStatuses = await loadWinningStatuses();
+      if (!canRegisterLate(lead, { winningStatuses, hasProject: Boolean(project) })) return null;
+      const { commission, reason } = await this.registerForWonLead(lead);
+      if (reason) console.log(`ℹ️ [Comisiones] El lead #${leadId} sigue sin comisión: ${reason}`);
+      return commission;
+    } catch (error) {
+      console.error(`❌ [Comisiones] No se pudo completar la comisión del lead #${leadId}:`, error.message);
+      return null;
+    }
   }
 
   /**
