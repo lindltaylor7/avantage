@@ -46,7 +46,7 @@ año. iOS 15 o superior (lo exige Firebase).
 
 **Desde el código** (lo más directo):
 
-1. Instalar Xcode, CocoaPods y Flutter 3.32.8, y clonar el repo.
+1. Instalar Xcode 26.1 o superior, CocoaPods y Flutter 3.32.8, y clonar el repo.
 2. `cd mobile && flutter pub get && flutter build ios --release --no-codesign --dart-define=API_BASE_URL=https://sistema.grupoavantage.com`
 3. `open ios/Runner.xcworkspace` → Runner → Signing & Capabilities → elegir el
    equipo (Apple ID). Si el identificador está ocupado, cambiarlo por uno propio.

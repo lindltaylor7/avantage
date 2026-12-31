@@ -20,6 +20,9 @@ jobs:
     # Intel y no arm64: el 31/12/2026 GitHub no tenía Macs arm64 disponibles.
     runs-on: macos-15-intel
     timeout-minutes: 45
+    env:
+      # device_info_plus necesita el SDK de iOS 26.1; el Xcode por defecto es el 16.4.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     defaults:
       run:
         shell: bash
