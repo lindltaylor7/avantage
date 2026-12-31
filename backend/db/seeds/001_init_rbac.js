@@ -50,6 +50,7 @@ const PERMISOS = [
   { key: 'contracts.signed', label: 'Contratos Firmados (archivo de lo firmado)' },
   { key: 'careers.manage', label: 'Catálogo de Carreras' },
   { key: 'schedules.manage', label: 'Horarios del equipo (ver y editar el de cualquiera)' },
+  { key: 'attendance.view', label: 'Asistencia del equipo (marcas y ubicación de cada persona)' },
   { key: 'roles.manage', label: 'Roles y Permisos' },
   { key: 'sessions.manage', label: 'Control de acceso: cerrar sesiones y horario de ingreso de cada usuario' }
 ];

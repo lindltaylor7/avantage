@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_config.dart';
+import '../attendance/attendance_marker.dart';
 import '../data/api_client.dart';
 import '../data/repositories.dart';
 import '../models/app_notification.dart';
@@ -28,6 +29,7 @@ class AppState extends ChangeNotifier {
     auth = AuthRepository(_api);
     notifications = NotificationsRepository(_api);
     devices = DevicesRepository(_api);
+    attendance = AttendanceRepository(_api);
     push = PushGateway(devices: devices, notifications: notifications);
     push.onRefreshNeeded = refreshNotifications;
   }
@@ -38,6 +40,8 @@ class AppState extends ChangeNotifier {
   late final AuthRepository auth;
   late final NotificationsRepository notifications;
   late final DevicesRepository devices;
+  late final AttendanceRepository attendance;
+  late AttendanceMarker attendanceMarker = AttendanceMarker(attendance);
   late final PushGateway push;
 
   Session? _session;
@@ -156,6 +160,8 @@ class AppState extends ChangeNotifier {
     // backend rechazaría el pedido y a este teléfono le seguirían llegando los
     // avisos de una sesión cerrada.
     if (_session != null) await push.signOut();
+    // Lo que quedó a medias era de esta persona, no de la próxima que entre.
+    attendanceMarker = AttendanceMarker(attendance);
     _session = null;
     _api.token = null;
     _items = const [];

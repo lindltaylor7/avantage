@@ -3023,6 +3023,16 @@ antes de tocar el arranque de producción.
   y no el autor del cambio más reciente — hoy da igual porque `replaceForUser()` escribe todas las
   filas con el mismo sello, pero una consulta que acierta por casualidad es la que miente el día
   que eso cambie.
+- **La asistencia se marca desde la app móvil** (`mobile/lib/attendance/`, `attendance.js` con test,
+  `attendanceService.js`, tabla `attendance_marks`, `POST /api/attendance` y `GET .../mine` sin permiso
+  y sin id; `/admin/asistencia` y `GET /api/attendance` bajo `attendance.view`). El rostro o la huella
+  los comprueba el **teléfono** contra lo registrado en él: el servidor no recibe ningún dato biométrico
+  y tampoco sabe cuál de los dos se usó, porque Android no lo dice. Por eso la marca prueba que alguien
+  registrado en ese aparato estaba ahí, no quién: `shared_device_with` avisa si dos cuentas marcaron con
+  la misma instalación. La **hora la pone el servidor** y las coordenadas son siempre una lectura nueva
+  (`is_mocked` señala el GPS simulado). `client_ref` evita que un reintento marque dos veces. Entrada o
+  salida la propone `nextKind()` y la persona puede cambiarla. No se cruza con `work_schedule`, y el
+  horario de ingreso (`user_access_schedules`) también bloquea la marca.
 - **La campana del panel también llega al teléfono** (`pushService.js`,
   `deviceTokenService.js`, tabla `device_tokens`, rutas `/api/devices*` y
   `/api/push/*`, y la app Flutter de `mobile/` — ver su README). La campana

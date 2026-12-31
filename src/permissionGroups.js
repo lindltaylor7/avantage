@@ -20,7 +20,7 @@ export const PERMISSION_GROUPS = [
   { label: 'Reportes', keys: ['reports.general', 'reports.setters'] },
   {
     label: 'Administración',
-    keys: ['roles.manage', 'sessions.manage', 'schedules.manage', 'notices.send', 'careers.manage']
+    keys: ['roles.manage', 'sessions.manage', 'schedules.manage', 'attendance.view', 'notices.send', 'careers.manage']
   }
 ];
 

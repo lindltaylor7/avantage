@@ -406,6 +406,20 @@
         </router-link>
 
         <router-link
+          v-if="hasPermission('attendance.view')"
+          to="/admin/asistencia"
+          class="nav-item"
+          :class="{ 'is-active': $route.path === '/admin/asistencia' }"
+          @click="closeMobile"
+        >
+          <svg class="nav-icon" style="color: var(--accent-cyan);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/>
+            <polyline points="9 10 11.2 12.2 15 8.4"/>
+          </svg>
+          <span class="nav-label" v-if="!isCollapsed">Asistencia</span>
+        </router-link>
+
+        <router-link
           v-if="hasPermission('roles.manage')"
           to="/admin/roles"
           class="nav-item"

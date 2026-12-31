@@ -1,4 +1,5 @@
 import '../models/app_notification.dart';
+import '../models/attendance_mark.dart';
 import '../models/session.dart';
 import 'api_client.dart';
 
@@ -51,6 +52,44 @@ class NotificationsRepository {
   Future<void> markRead(int id) => _api.post('/api/notifications/$id/read');
 
   Future<void> markAllRead() => _api.post('/api/notifications/read-all');
+}
+
+/// La asistencia propia: el servidor toma la persona del token y pone la hora.
+class AttendanceRepository {
+  AttendanceRepository(this._api);
+  final ApiClient _api;
+
+  /// Las últimas marcas y cuál toca ahora (`entrada` o `salida`).
+  Future<(List<AttendanceMark>, String)> mine() async {
+    final data = await _api.get('/api/attendance/mine');
+    final marks = (data['marks'] as List)
+        .map((row) => AttendanceMark.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
+    return (marks, data['next'].toString());
+  }
+
+  Future<AttendanceMark> mark({
+    required String kind,
+    required double latitude,
+    required double longitude,
+    required double accuracy,
+    required bool mocked,
+    required String deviceId,
+    required String deviceLabel,
+    required String clientRef,
+  }) async {
+    final data = await _api.post('/api/attendance', {
+      'kind': kind,
+      'latitude': latitude,
+      'longitude': longitude,
+      'accuracy': accuracy,
+      'mocked': mocked,
+      'deviceId': deviceId,
+      'deviceLabel': deviceLabel,
+      'clientRef': clientRef,
+    });
+    return AttendanceMark.fromJson(Map<String, dynamic>.from(data['mark'] as Map));
+  }
 }
 
 /// El estado del push en el servidor y el registro de ESTE dispositivo.

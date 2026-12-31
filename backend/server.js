@@ -31,6 +31,9 @@ import { GeneralReportService } from './services/generalReportService.js';
 import { SetterReportService } from './services/setterReportService.js';
 import { SignedContractService } from './services/signedContractService.js';
 import { WorkScheduleService } from './services/workScheduleService.js';
+import { AttendanceService } from './services/attendanceService.js';
+import { parseMark } from './services/attendance.js';
+import { limaToday, parseDay } from './services/financeDateRange.js';
 import { MODALITY_OPTIONS } from './services/workSchedule.js';
 import { MetaConversionsService } from './services/metaConversionsService.js';
 import { DocumentService } from './services/documentService.js';
@@ -391,6 +394,7 @@ const signedContractService = new SignedContractService({ leadService });
 // El horario de asistencia de cada quien (presencial / virtual). No depende de
 // nada más: es la grilla de una persona sobre sí misma.
 const workScheduleService = new WorkScheduleService();
+const attendanceService = new AttendanceService();
 // Avisa al equipo de Entregables cuando Finanzas verifica una cuota: es el
 // momento en que el trabajo atado a ella se puede entregar, y ocurre en otra
 // pantalla y a cargo de otra persona. El destinatario sale de la configuración
@@ -702,6 +706,48 @@ app.put('/api/work-schedules/:userId', requireAuth, requirePermission('schedules
   } catch (error) {
     console.error('❌ Error al guardar el horario de un usuario:', error);
     res.status(500).json({ error: 'Error al guardar el horario.', details: error.message });
+  }
+});
+
+/*
+ * ASISTENCIA (/api/attendance)
+ *
+ * Se marca desde la app móvil. Lo propio no pide permiso ni recibe id: es la
+ * persona del token, igual que «Mi Horario». La hora la pone el servidor. Ver
+ * la de los demás incluye su ubicación, así que lleva `attendance.view`.
+ */
+app.get('/api/attendance/mine', requireAuth, async (req, res) => {
+  try {
+    res.json(await attendanceService.mine(req.user.id));
+  } catch (error) {
+    console.error('❌ Error al obtener la asistencia propia:', error);
+    res.status(500).json({ error: 'No se pudo obtener tu asistencia.' });
+  }
+});
+
+app.post('/api/attendance', requireAuth, async (req, res) => {
+  const { mark, error: invalid } = parseMark(req.body);
+  if (invalid) return res.status(400).json({ error: invalid });
+  try {
+    res.status(201).json({ mark: await attendanceService.record(req.user, mark) });
+  } catch (error) {
+    console.error('❌ Error al registrar la asistencia:', error);
+    res.status(500).json({ error: 'No se pudo registrar tu asistencia. Intenta de nuevo.' });
+  }
+});
+
+app.get('/api/attendance', requireAuth, requirePermission('attendance.view'), async (req, res) => {
+  try {
+    const from = parseDay(req.query.from) || limaToday();
+    const to = parseDay(req.query.to) || from;
+    const [report, people] = await Promise.all([
+      attendanceService.report({ from, to, userId: Number(req.query.userId) || null }),
+      attendanceService.people()
+    ]);
+    res.json({ from, to, people, ...report });
+  } catch (error) {
+    console.error('❌ Error al obtener la asistencia del equipo:', error);
+    res.status(500).json({ error: 'No se pudo obtener la asistencia del equipo.' });
   }
 });
 

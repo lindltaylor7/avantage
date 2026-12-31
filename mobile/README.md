@@ -22,6 +22,22 @@ notificationService.create()   ← punto único
                  └──────────────────────────────→  push → aviso del sistema
 ```
 
+## Asistencia
+
+La pestaña **Asistencia** (Android e iOS) registra entrada y salida: pide el
+rostro o la huella, toma la ubicación de ese momento y la manda. La hora la pone
+el servidor, así que hace falta conexión. El equipo se ve en `/admin/asistencia`
+(permiso `attendance.view`).
+
+- La biometría es la del teléfono: tiene que estar registrada en sus ajustes y
+  nunca sale de él. No se acepta el PIN.
+- **El desbloqueo facial de muchos Android no se puede usar desde otras apps**
+  (el fabricante lo declara de seguridad baja). Ahí solo funciona la huella.
+- Se pide ubicación solo al marcar, nunca en segundo plano.
+
+El APK para el equipo:
+`.\build-apk.ps1 -ApiBaseUrl https://sistema.grupoavantage.com`
+
 ## Lo primero: arranca sin Firebase
 
 La app **funciona sin configurar nada de Firebase**. Sin credenciales, y en
@@ -221,6 +237,7 @@ lo que se empuja es exactamente lo que esa persona ya puede leer en la campana.
 | `POST /api/devices`, `.../unregister`, `.../ping` | registrar este aparato |
 | `GET /api/devices` | los dispositivos de la propia cuenta |
 | `POST /api/push/test` | el envío de prueba |
+| `POST /api/attendance`, `GET /api/attendance/mine` | marcar asistencia y ver las propias |
 
 ## Probar en un teléfono de verdad
 

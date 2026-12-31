@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'state/app_state.dart';
+import 'ui/home_page.dart';
 import 'ui/login_page.dart';
-import 'ui/notifications_page.dart';
 import 'ui/theme.dart';
 
 void main() {
@@ -59,7 +59,7 @@ class _AvantageAppState extends State<AvantageApp> with WidgetsBindingObserver {
         if (_state.restoring) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-        return _state.isSignedIn ? NotificationsPage(state: _state) : LoginPage(state: _state);
+        return _state.isSignedIn ? HomePage(state: _state) : LoginPage(state: _state);
       },
     ),
   );

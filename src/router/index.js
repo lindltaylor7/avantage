@@ -12,6 +12,7 @@ import RolesView from '../views/RolesView.vue';
 import ProfileView from '../views/ProfileView.vue';
 import WorkScheduleView from '../views/WorkScheduleView.vue';
 import WorkSchedulesView from '../views/WorkSchedulesView.vue';
+import AttendanceView from '../views/AttendanceView.vue';
 import CareersView from '../views/CareersView.vue';
 import LeadRoutingView from '../views/LeadRoutingView.vue';
 import LeadReportView from '../views/LeadReportView.vue';
@@ -77,6 +78,7 @@ const router = createRouter({
      * cuenta, y tiene que poder darse y quitarse.
      */
     { path: '/admin/horarios', name: 'work-schedules', component: WorkSchedulesView, meta: { requiresAuth: true, permission: 'schedules.manage' } },
+    { path: '/admin/asistencia', name: 'attendance', component: AttendanceView, meta: { requiresAuth: true, permission: 'attendance.view' } },
     { path: '/admin/database', name: 'database', component: DatabaseView, meta: { requiresAuth: true, permission: 'database.view' } },
     { path: '/admin/leads', name: 'leads', component: LeadsView, meta: { requiresAuth: true, permission: 'leads.view' } },
     { path: '/admin/setter-funnel', name: 'setter-funnel', component: SetterFunnelView, meta: { requiresAuth: true, permission: 'setter.view' } },
