@@ -38,6 +38,26 @@ el servidor, así que hace falta conexión. El equipo se ve en `/admin/asistenci
 El APK para el equipo:
 `.\build-apk.ps1 -ApiBaseUrl https://sistema.grupoavantage.com`
 
+## Instalar en un iPhone
+
+Hace falta una Mac con Xcode. Con un Apple ID gratuito la app **deja de abrir a
+los 7 días** y hay que reinstalarla; con Apple Developer (99 USD al año) dura un
+año. iOS 13 o superior.
+
+**Desde el código** (lo más directo):
+
+1. Instalar Xcode, CocoaPods y Flutter 3.32.8, y clonar el repo.
+2. `cd mobile && flutter pub get && flutter build ios --release --no-codesign --dart-define=API_BASE_URL=https://sistema.grupoavantage.com`
+3. `open ios/Runner.xcworkspace` → Runner → Signing & Capabilities → elegir el
+   equipo (Apple ID). Si el identificador está ocupado, cambiarlo por uno propio.
+4. Conectar el iPhone, activar en él Ajustes → Privacidad y seguridad → **Modo de
+   desarrollador**, poner Product → Scheme → Edit Scheme → Run en **Release** y
+   apretar ▶.
+5. La primera vez: Ajustes → General → VPN y gestión de dispositivos → confiar.
+
+**Desde el IPA**: el workflow `ios-ipa.yml` lo deja **sin firmar** en la pestaña
+Actions de GitHub. Hay que firmarlo antes de instalarlo.
+
 ## Lo primero: arranca sin Firebase
 
 La app **funciona sin configurar nada de Firebase**. Sin credenciales, y en

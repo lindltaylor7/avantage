@@ -1,0 +1,52 @@
+# Compila la app para iPhone, que solo se puede hacer en una Mac.
+#
+# El IPA sale SIN FIRMAR: iOS no lo instala hasta que se firme con un Apple ID.
+# Ver «Instalar en un iPhone» en mobile/README.md.
+#
+# Corre a mano (Actions → «IPA de iPhone» → Run workflow) o al subir una etiqueta
+# `ios-*`, y no en cada push: los minutos de Mac son los más caros de GitHub.
+name: IPA de iPhone
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['ios-*']
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      # La misma versión con la que se compila el APK.
+      - name: Instalar Flutter
+        working-directory: ${{ runner.temp }}
+        run: |
+          git clone --depth 1 --branch 3.32.8 https://github.com/flutter/flutter.git
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Compilar sin firma
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign \
+            --dart-define=API_BASE_URL=https://sistema.grupoavantage.com
+
+      - name: Empaquetar el IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R build/ios/iphoneos/Runner.app out/Payload/
+          cd out && zip -qry AvisosAvantage-sin-firmar.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AvisosAvantage-ipa-sin-firmar
+          path: mobile/out/AvisosAvantage-sin-firmar.ipa
+          if-no-files-found: error
+          retention-days: 30
